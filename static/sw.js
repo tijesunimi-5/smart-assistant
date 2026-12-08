@@ -1,8 +1,8 @@
-const CACHE_NAME = "home-helper-shell-v7";
+const CACHE_NAME = "home-helper-shell-v8";
 const SHELL_ASSETS = [
   "/",
-  "/static/styles.css?v=5",
-  "/static/app.js?v=8",
+  "/static/styles.css?v=6",
+  "/static/app.js?v=9",
   "/static/manifest.json",
   "/static/icon.svg"
 ];

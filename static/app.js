@@ -12,6 +12,9 @@ let CATEGORIES = [
 
 let CURRENT_LETTER_TYPE = "appreciation";
 let ALL_DONATIONS = [];
+let LAST_LOADED_DONATIONS = [];
+let EDITING_DONATION_ID = null;
+let EDITING_THANK_YOU_SENT = false;
 let CURRENT_PROFILE = {};
 let LETTERHEAD_IMG = null;
 let MEDIA_RECORDER = null;
@@ -394,7 +397,40 @@ function addItemRow(item = {}) {
   renumberItemCards();
 }
 
+function setEditDonationUI(donation = null) {
+  const banner = document.getElementById("editDonationBanner");
+  const label = document.getElementById("editDonationLabel");
+  const heading = document.getElementById("donationFormHeading");
+  const saveBtn = document.getElementById("saveDonationBtn");
+  const cancelBtn = document.getElementById("cancelEditDonationBtn");
+
+  if (donation) {
+    EDITING_DONATION_ID = donation.id;
+    EDITING_THANK_YOU_SENT = Boolean(donation.thank_you_sent);
+    if (banner) banner.classList.add("visible");
+    if (label) {
+      label.innerHTML = `<strong>Editing Saved Donation #${donation.id}</strong> — ${escapeHtml(donation.donor_name)} (${escapeHtml(donation.received_date)})`;
+    }
+    if (heading) heading.textContent = `Edit Donation #${donation.id}`;
+    if (saveBtn) saveBtn.textContent = "Update Saved Donation";
+    if (cancelBtn) cancelBtn.style.display = "inline-flex";
+  } else {
+    EDITING_DONATION_ID = null;
+    EDITING_THANK_YOU_SENT = false;
+    if (banner) banner.classList.remove("visible");
+    if (heading) heading.textContent = "Step 2: Review & Save to Database";
+    if (saveBtn) saveBtn.textContent = "Save Donation Record";
+    if (cancelBtn) cancelBtn.style.display = "none";
+  }
+}
+
+function cancelEditDonation() {
+  clearDonationForm();
+  showToast("Exited edit mode.", "info");
+}
+
 function clearDonationForm() {
+  setEditDonationUI(null);
   document.getElementById("donationTranscript").value = "";
   document.getElementById("donationAudioStatus").textContent = "";
   document.getElementById("donDate").value = todayISO();
@@ -483,16 +519,29 @@ async function saveDonation() {
 
   const btn = document.getElementById("saveDonationBtn");
   btn.disabled = true;
+  const isEditing = EDITING_DONATION_ID !== null;
+  if (isEditing) {
+    payload.thank_you_sent = EDITING_THANK_YOU_SENT;
+  }
+  const url = isEditing ? `/api/donations/${EDITING_DONATION_ID}` : "/api/donations";
+  const method = isEditing ? "PUT" : "POST";
+
   try {
-    const res = await fetch("/api/donations", {
-      method: "POST",
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Failed to save donation");
-    showToast(`Saved donation from ${data.donor_name}!`, "success");
+    showToast(
+      isEditing ? `Updated donation from ${data.donor_name}!` : `Saved donation from ${data.donor_name}!`,
+      "success"
+    );
     clearDonationForm();
+    if (isEditing) {
+      switchTab("records");
+    }
   } catch (err) {
     showToast(err.message, "error");
   } finally {
@@ -535,6 +584,7 @@ async function loadDonations() {
 
     const list = document.getElementById("donationsList");
     const donations = data.donations || [];
+    LAST_LOADED_DONATIONS = donations;
     if (donations.length === 0) {
       list.innerHTML = '<div class="empty-state">No donation records match your filters yet.</div>';
       return;
@@ -566,11 +616,17 @@ async function loadDonations() {
             <div style="margin:6px 0;">${itemsHtml || '<span class="record-meta">No itemized entries</span>'}</div>
             ${d.notes ? `<div class="record-meta" style="margin-top:4px;">Note: ${escapeHtml(d.notes)}</div>` : ""}
             <div class="btn-row" style="margin-top:10px;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="viewDonationDetails(${d.id})">
+                View Details
+              </button>
+              <button type="button" class="btn btn-accent btn-sm" onclick="editSavedDonation(${d.id})">
+                Edit
+              </button>
               <button type="button" class="btn btn-primary btn-sm" onclick="startThankYouLetter(${d.id})">
-                Write Thank-You Letter
+                Write Thank-You
               </button>
               <button type="button" class="btn btn-outline btn-sm" onclick="toggleThankYou(${d.id}, ${!d.thank_you_sent})">
-                ${d.thank_you_sent ? "Mark Pending" : "Mark Thank-You Sent"}
+                ${d.thank_you_sent ? "Mark Pending" : "Mark Sent"}
               </button>
               <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteDonation(${d.id})">
                 Delete
@@ -583,6 +639,103 @@ async function loadDonations() {
   } catch (err) {
     showToast("Failed to load records: " + err.message, "error");
   }
+}
+
+async function fetchDonationById(id) {
+  const local = LAST_LOADED_DONATIONS.find((x) => x.id === id);
+  try {
+    const res = await fetchWithTimeout(`/api/donations/${id}`, {}, 8000);
+    if (res.ok) return await res.json();
+  } catch (e) {
+    console.warn("Fallback to cached donation:", e);
+  }
+  return local || null;
+}
+
+async function viewDonationDetails(id) {
+  const d = await fetchDonationById(id);
+  if (!d) {
+    showToast("Could not load donation details.", "error");
+    return;
+  }
+
+  document.getElementById("viewModalTitle").textContent =
+    d.donor_org ? `${d.donor_name} — ${d.donor_org}` : d.donor_name;
+  const statusText = d.thank_you_sent ? "Thank-You Sent" : "Thank-You Pending";
+  document.getElementById("viewModalMeta").textContent =
+    `Donation #${d.id}  •  Received: ${d.received_date}  •  ${statusText}`;
+
+  const contactLines = [];
+  if (d.donor_phone) contactLines.push(`<strong>Phone:</strong> ${escapeHtml(d.donor_phone)}`);
+  if (d.donor_email) contactLines.push(`<strong>Email:</strong> ${escapeHtml(d.donor_email)}`);
+
+  const itemsListHtml = (d.items || []).length
+    ? `<div class="detail-list">` +
+      d.items
+        .map(
+          (i, idx) => `
+          <div class="detail-item-card">
+            <div><strong>${idx + 1}. ${fmtQty(i.quantity)} ${escapeHtml(i.unit)} — ${escapeHtml(i.item_name)}</strong></div>
+            <div class="record-meta">Category: ${escapeHtml(i.category)}${i.notes ? " &bull; Note: " + escapeHtml(i.notes) : ""}</div>
+          </div>`
+        )
+        .join("") +
+      `</div>`
+    : `<div class="hint">No itemized gifts recorded.</div>`;
+
+  const bodyHtml = `
+    ${contactLines.length ? `<div style="margin-bottom:10px; font-size:0.9rem;">${contactLines.join(" &nbsp;|&nbsp; ")}</div>` : ""}
+    <h3 style="margin:8px 0 6px;">Items Received (${(d.items || []).length})</h3>
+    ${itemsListHtml}
+    ${d.notes ? `<div style="margin-top:10px;"><strong>Visit Notes:</strong><div class="summary-output" style="margin-top:4px;">${escapeHtml(d.notes)}</div></div>` : ""}
+    ${d.raw_transcript ? `<div style="margin-top:10px;"><strong>Original Voice Note / Transcript:</strong><div class="summary-output" style="margin-top:4px;">${escapeHtml(d.raw_transcript)}</div></div>` : ""}
+  `;
+
+  document.getElementById("viewModalBody").innerHTML = bodyHtml;
+  document.getElementById("viewModalEditBtn").onclick = () => {
+    closeDonationModal();
+    editSavedDonation(d.id);
+  };
+  document.getElementById("viewModalLetterBtn").onclick = () => {
+    closeDonationModal();
+    startThankYouLetter(d.id);
+  };
+  document.getElementById("donationViewModal").classList.add("visible");
+}
+
+function closeDonationModal() {
+  document.getElementById("donationViewModal")?.classList.remove("visible");
+}
+
+async function editSavedDonation(id) {
+  const d = await fetchDonationById(id);
+  if (!d) {
+    showToast("Could not load donation for editing.", "error");
+    return;
+  }
+
+  switchTab("log");
+  setEditDonationUI(d);
+
+  document.getElementById("donationTranscript").value = d.raw_transcript || "";
+  document.getElementById("donationAudioStatus").textContent = "";
+  document.getElementById("donDate").value = d.received_date || todayISO();
+  document.getElementById("donName").value = d.donor_name || "";
+  document.getElementById("donOrg").value = d.donor_org || "";
+  document.getElementById("donPhone").value = d.donor_phone || "";
+  document.getElementById("donEmail").value = d.donor_email || "";
+  document.getElementById("donNotes").value = d.notes || "";
+
+  const container = document.getElementById("itemsTableBody");
+  container.innerHTML = "";
+  if (d.items && d.items.length > 0) {
+    d.items.forEach((it) => addItemRow(it));
+  } else {
+    addItemRow();
+  }
+
+  document.getElementById("donationFormCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  showToast(`Loaded Donation #${d.id} for editing. Make changes and click Update Saved Donation.`, "info");
 }
 
 async function toggleThankYou(id, sent) {

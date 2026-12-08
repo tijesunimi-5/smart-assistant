@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <!-- Optional PIN Lock Overlay -->
@@ -114,8 +114,12 @@
         </div>
       </div>
 
-      <div class="card">
-        <h2>Step 2: Review &amp; Save to Database</h2>
+      <div class="card" id="donationFormCard">
+        <div id="editDonationBanner" class="edit-mode-banner">
+          <span id="editDonationLabel"><strong>Editing Saved Donation</strong></span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="cancelEditDonation()">Cancel Edit</button>
+        </div>
+        <h2 id="donationFormHeading">Step 2: Review &amp; Save to Database</h2>
         <p class="hint">Always double-check names and quantities before saving — your database stays 100% accurate.</p>
 
         <div class="grid-3">
@@ -167,6 +171,9 @@
         <div class="btn-row" style="margin-top:18px;">
           <button type="button" class="btn btn-success" id="saveDonationBtn" onclick="saveDonation()">
             Save Donation Record
+          </button>
+          <button type="button" class="btn btn-outline" id="cancelEditDonationBtn" style="display:none;" onclick="cancelEditDonation()">
+            Cancel Edit
           </button>
         </div>
       </div>
@@ -607,7 +614,26 @@
     </div>
   </div>
 
+  <!-- Donation Details Modal (View Saved Donation) -->
+  <div id="donationViewModal" class="modal-backdrop" onclick="if(event.target===this) closeDonationModal()">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h2 id="viewModalTitle">Donation Details</h2>
+          <div id="viewModalMeta" class="record-meta"></div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeDonationModal()">&times; Close</button>
+      </div>
+      <div id="viewModalBody"></div>
+      <div class="btn-row" style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+        <button type="button" class="btn btn-accent" id="viewModalEditBtn">Edit This Donation</button>
+        <button type="button" class="btn btn-primary" id="viewModalLetterBtn">Write Thank-You Letter</button>
+        <button type="button" class="btn btn-outline" onclick="closeDonationModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

@@ -288,7 +288,7 @@ def update_donation(donation_id: int, payload: Dict[str, Any]) -> Optional[Dict[
             """
             UPDATE donations
             SET received_date = ?, donor_name = ?, donor_org = ?,
-                donor_phone = ?, donor_email = ?, notes = ?, thank_you_sent = ?
+                donor_phone = ?, donor_email = ?, notes = ?, raw_transcript = ?, thank_you_sent = ?
             WHERE id = ?
             """,
             (
@@ -298,6 +298,7 @@ def update_donation(donation_id: int, payload: Dict[str, Any]) -> Optional[Dict[
                 (payload.get("donor_phone") if payload.get("donor_phone") is not None else existing["donor_phone"]).strip(),
                 (payload.get("donor_email") if payload.get("donor_email") is not None else existing["donor_email"]).strip(),
                 (payload.get("notes") if payload.get("notes") is not None else existing["notes"]).strip(),
+                (payload.get("raw_transcript") if payload.get("raw_transcript") is not None else existing["raw_transcript"]).strip(),
                 int(bool(payload.get("thank_you_sent", existing["thank_you_sent"]))),
                 donation_id,
             ),
