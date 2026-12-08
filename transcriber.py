@@ -1,7 +1,7 @@
 import gc
 import threading
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 _lock = threading.Lock()
 _model = None
@@ -16,6 +16,49 @@ ORPHANAGE_INITIAL_PROMPT = (
     "detergent, Omo, toothpaste, sanitary pads, toiletries, mattress, bedsheets, "
     "mosquito nets, medicine, cash donation, Naira, visitors, church, foundation."
 )
+
+
+def decode_audio_to_16k_mono(audio_path: Path, sampling_rate: int = 16000):
+    """
+    Decode any audio file (.ogg, .opus, .m4a, .mp3, .wav, .webm, .aac) to a 16kHz mono float32
+    NumPy array using PyAV directly (compatible with PyAV 11 through PyAV 19+).
+    """
+    try:
+        import av
+        import numpy as np
+    except ImportError as exc:
+        raise RuntimeError(
+            "Voice transcription packages (faster-whisper / av) are not installed yet. "
+            "Run install_voice.bat first."
+        ) from exc
+
+    chunks = []
+    resampler = av.audio.resampler.AudioResampler(
+        format="fltp",
+        layout="mono",
+        rate=sampling_rate,
+    )
+    with av.open(str(audio_path), mode="r") as container:
+        audio_streams = [s for s in container.streams if s.type == "audio"]
+        if not audio_streams:
+            raise ValueError("No audio track found in the uploaded file.")
+        stream = audio_streams[0]
+        for frame in container.decode(stream):
+            for resampled in resampler.resample(frame):
+                arr = resampled.to_ndarray()
+                if arr.ndim > 1:
+                    arr = arr[0]
+                chunks.append(arr.astype(np.float32, copy=False))
+        # Flush buffered frames from the resampler
+        for resampled in resampler.resample(None):
+            arr = resampled.to_ndarray()
+            if arr.ndim > 1:
+                arr = arr[0]
+            chunks.append(arr.astype(np.float32, copy=False))
+
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks, axis=0)
 
 
 def _get_model(model_size: str = "base"):
@@ -52,10 +95,18 @@ def _get_model(model_size: str = "base"):
 
 def transcribe_audio(audio_path: Path, model_size: str = "base") -> Dict[str, Any]:
     """Transcribe a voice note (.ogg, .opus, .m4a, .mp3, .wav, .webm) to text."""
+    audio_array = decode_audio_to_16k_mono(audio_path, sampling_rate=16000)
+    if audio_array.size == 0:
+        return {
+            "transcript": "",
+            "duration_seconds": 0.0,
+            "model_used": model_size,
+        }
+
     with _lock:
         model = _get_model(model_size)
         segments, info = model.transcribe(
-            str(audio_path),
+            audio_array,
             language="en",
             beam_size=5,
             vad_filter=True,
@@ -64,9 +115,10 @@ def transcribe_audio(audio_path: Path, model_size: str = "base") -> Dict[str, An
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
         transcript = " ".join(parts).strip()
 
+    duration = round(len(audio_array) / 16000.0, 1)
     return {
         "transcript": transcript,
-        "duration_seconds": round(getattr(info, "duration", 0.0) or 0.0, 1),
+        "duration_seconds": duration,
         "model_used": model_size,
     }
 
