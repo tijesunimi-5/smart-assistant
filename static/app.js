@@ -19,6 +19,72 @@ let AUDIO_CHUNKS = [];
 let ACTIVE_RECORD_TARGET = null;
 let SEARCH_TIMER = null;
 let DEFERRED_PWA_PROMPT = null;
+let PROGRESS_TIMER = null;
+let PROGRESS_HIDE_TIMER = null;
+
+// --- Horizontal Loading Progress Bar ---
+
+function startProgress(label, estimatedSeconds = 20) {
+  clearInterval(PROGRESS_TIMER);
+  clearTimeout(PROGRESS_HIDE_TIMER);
+
+  const bar = document.getElementById("globalProgressBar");
+  const labelEl = document.getElementById("globalProgressLabel");
+  const pctEl = document.getElementById("globalProgressPct");
+  const fillEl = document.getElementById("globalProgressFill");
+  if (!bar || !fillEl) return;
+
+  const startedAt = Date.now();
+  bar.classList.add("active");
+  fillEl.classList.remove("done");
+  fillEl.style.width = "6%";
+  labelEl.textContent = label;
+  pctEl.textContent = "6% (0s)";
+
+  PROGRESS_TIMER = setInterval(() => {
+    const elapsed = (Date.now() - startedAt) / 1000;
+    // Smooth asymptotic curve up to 94% so the user always sees steady live motion
+    const pct = Math.min(94, Math.round(6 + 88 * (1 - Math.exp(-elapsed / Math.max(4, estimatedSeconds * 0.55)))));
+    fillEl.style.width = `${pct}%`;
+    pctEl.textContent = `${pct}% (${Math.floor(elapsed)}s)`;
+  }, 300);
+}
+
+function finishProgress(doneLabel = "Done!", failed = false) {
+  clearInterval(PROGRESS_TIMER);
+  const bar = document.getElementById("globalProgressBar");
+  const labelEl = document.getElementById("globalProgressLabel");
+  const pctEl = document.getElementById("globalProgressPct");
+  const fillEl = document.getElementById("globalProgressFill");
+  if (!bar || !fillEl) return;
+
+  if (failed) {
+    bar.classList.remove("active");
+    fillEl.style.width = "0%";
+    return;
+  }
+
+  fillEl.classList.add("done");
+  fillEl.style.width = "100%";
+  labelEl.textContent = doneLabel;
+  pctEl.textContent = "100%";
+
+  PROGRESS_HIDE_TIMER = setTimeout(() => {
+    bar.classList.remove("active");
+    fillEl.classList.remove("done");
+    fillEl.style.width = "0%";
+  }, 1100);
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { cache: "no-store", ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
 
 // --- Helpers ---
 
@@ -84,14 +150,28 @@ function switchTab(name) {
 
 // --- Init & Status ---
 
+async function retryConnectionNow() {
+  showToast("Reconnecting to your PC...", "info");
+  const ok = await checkAuthAndBoot();
+  if (ok) await refreshStatus();
+}
+
 async function refreshStatus() {
+  const offlineBanner = document.getElementById("serverOfflineBanner");
+  const pill = document.getElementById("ollamaPill");
+  const pillText = document.getElementById("ollamaPillText");
+  const phonePill = document.getElementById("phoneLinkPill");
+
   try {
-    const res = await fetch("/api/status");
+    const res = await fetchWithTimeout("/api/status", {}, 10000);
     if (res.status === 401) {
       await checkAuthAndBoot();
       return;
     }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    if (offlineBanner) offlineBanner.style.display = "none";
+
     if (data.categories) {
       CATEGORIES = data.categories;
       populateCategoryFilter();
@@ -112,11 +192,13 @@ async function refreshStatus() {
     document.getElementById("headerHomeName").textContent = profile.home_name || "Home Helper";
     document.getElementById("headerSubtitle").textContent =
       `Offline AI Assistant for ${profile.kids_count || "230+"} Children`;
-    document.getElementById("phoneLinkPill").textContent = `Phone Wi-Fi: http://${data.local_ip}:8000`;
+
+    const isTailscale = window.location.hostname.endsWith(".ts.net");
+    phonePill.textContent = isTailscale
+      ? "Connected via Private Tailscale"
+      : `Phone Wi-Fi: http://${data.local_ip}:8000`;
 
     const ollama = data.ollama || {};
-    const pill = document.getElementById("ollamaPill");
-    const pillText = document.getElementById("ollamaPillText");
     const banner = document.getElementById("ollamaBanner");
 
     const datalist = document.getElementById("ollamaModelList");
@@ -142,7 +224,13 @@ async function refreshStatus() {
       banner.style.display = "block";
     }
   } catch (err) {
-    console.error(err);
+    console.error("Status check failed:", err);
+    if (offlineBanner) offlineBanner.style.display = "block";
+    if (phonePill) phonePill.textContent = "PC Server Offline — Tap Retry";
+    if (pill && pillText) {
+      pill.className = "pill offline";
+      pillText.textContent = "Server Unreachable";
+    }
   }
 }
 
@@ -168,7 +256,8 @@ async function uploadAndTranscribe(file, target) {
   const textEl = document.getElementById(
     target === "donation" ? "donationTranscript" : "letterPromptNotes"
   );
-  statusEl.textContent = "Transcribing voice note (first run downloads Whisper model once)...";
+  statusEl.textContent = "Transcribing voice note offline...";
+  startProgress("Transcribing voice note with offline Whisper...", 12);
 
   const fd = new FormData();
   fd.append("audio", file, file.name || "voice.webm");
@@ -181,9 +270,11 @@ async function uploadAndTranscribe(file, target) {
     const prev = textEl.value.trim();
     textEl.value = prev ? `${prev}\n${data.transcript}` : data.transcript;
     statusEl.textContent = `Transcribed (${data.duration_seconds}s audio)`;
+    finishProgress("Voice note transcribed!");
     showToast("Voice note transcribed!", "success");
   } catch (err) {
     statusEl.textContent = "";
+    finishProgress("", true);
     showToast(err.message, "error");
   }
 }
@@ -290,6 +381,7 @@ async function extractDonation() {
   const btn = document.getElementById("extractBtn");
   btn.disabled = true;
   btn.textContent = "Extracting with AI...";
+  startProgress("Extracting donor & items with your local Ollama AI...", 18);
   try {
     const res = await fetch("/api/extract-donation", {
       method: "POST",
@@ -313,8 +405,10 @@ async function extractDonation() {
     } else {
       addItemRow();
     }
+    finishProgress("Donation details extracted!");
     showToast("Details extracted! Please review and click Save.", "success");
   } catch (err) {
+    finishProgress("", true);
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
@@ -492,6 +586,7 @@ async function generateNarrativeReport() {
   const btn = document.getElementById("aiSummaryBtn");
   btn.disabled = true;
   btn.textContent = "Generating Summary...";
+  startProgress("Writing AI Donation Summary Report...", 22);
   try {
     const res = await fetch("/api/reports/summary", {
       method: "POST",
@@ -507,7 +602,9 @@ async function generateNarrativeReport() {
     if (!res.ok) throw new Error(data.detail || "Failed to generate summary");
     document.getElementById("aiSummaryText").textContent = data.summary;
     document.getElementById("aiSummaryBox").style.display = "block";
+    finishProgress("Summary report ready!");
   } catch (err) {
+    finishProgress("", true);
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
@@ -578,6 +675,7 @@ async function draftLetter() {
   const btn = document.getElementById("draftLetterBtn");
   btn.disabled = true;
   btn.textContent = "Writing Draft with AI...";
+  startProgress("Drafting official letter with your local Ollama AI...", 24);
   try {
     const res = await fetch("/api/letters/draft", {
       method: "POST",
@@ -596,8 +694,10 @@ async function draftLetter() {
     document.getElementById("draftSubject").value = data.subject || "";
     document.getElementById("draftBody").value = data.body || "";
     renderLetterImagePreview();
-    showToast("Draft ready! Review, check the image preview below, and download for WhatsApp.", "success");
+    finishProgress("Official letter draft ready!");
+    showToast("Draft ready! Review, check the image preview below, and download PNG / PDF / DOCX.", "success");
   } catch (err) {
+    finishProgress("", true);
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
@@ -1212,6 +1312,110 @@ function renderLetterImagePreview() {
   renderLetterToCanvas(canvas, showGuide);
 }
 
+function _buildA4PdfFromJpegBytes(jpegBytes, imgW, imgH) {
+  // Builds a valid, crisp single-page A4 PDF (595.28 x 841.89 pt) containing the letterhead JPEG
+  const pageW = 595.28;
+  const pageH = 841.89;
+  const scale = Math.min(pageW / imgW, pageH / imgH);
+  const drawW = (imgW * scale).toFixed(2);
+  const drawH = (imgH * scale).toFixed(2);
+  const offsetX = ((pageW - imgW * scale) / 2).toFixed(2);
+  const offsetY = ((pageH - imgH * scale) / 2).toFixed(2);
+
+  const enc = new TextEncoder();
+  const parts = [];
+  const offsets = [0];
+  let bytePos = 0;
+
+  const pushStr = (s) => {
+    const b = enc.encode(s);
+    parts.push(b);
+    bytePos += b.length;
+  };
+  const pushBytes = (b) => {
+    parts.push(b);
+    bytePos += b.length;
+  };
+
+  pushStr("%PDF-1.4\n%\xFF\xFF\xFF\xFF\n");
+
+  // 1: Catalog
+  offsets.push(bytePos);
+  pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+  // 2: Pages
+  offsets.push(bytePos);
+  pushStr("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+  // 3: Page
+  offsets.push(bytePos);
+  pushStr(
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] ` +
+      `/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
+  );
+
+  // 4: Image XObject (JPEG)
+  offsets.push(bytePos);
+  pushStr(
+    `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
+  );
+  pushBytes(jpegBytes);
+  pushStr("\nendstream\nendobj\n");
+
+  // 5: Page Content Stream
+  const streamContent = `q\n${drawW} 0 0 ${drawH} ${offsetX} ${offsetY} cm\n/Im0 Do\nQ\n`;
+  offsets.push(bytePos);
+  pushStr(`5 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}endstream\nendobj\n`);
+
+  // Cross-reference table
+  const xrefPos = bytePos;
+  pushStr(`xref\n0 ${offsets.length}\n`);
+  pushStr("0000000000 65535 f \n");
+  for (let i = 1; i < offsets.length; i++) {
+    pushStr(String(offsets[i]).padStart(10, "0") + " 00000 n \n");
+  }
+  pushStr(
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`
+  );
+
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+function downloadLetterPdf() {
+  const body = (document.getElementById("draftBody")?.value || "").trim();
+  if (!body) {
+    showToast("Draft or type a letter first before downloading the PDF.", "error");
+    return;
+  }
+  const offscreen = document.createElement("canvas");
+  renderLetterToCanvas(offscreen, false);
+
+  const dataUrl = offscreen.toDataURL("image/jpeg", 0.94);
+  const b64 = dataUrl.split(",")[1];
+  const binStr = atob(b64);
+  const jpegBytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    jpegBytes[i] = binStr.charCodeAt(i);
+  }
+
+  const pdfBlob = _buildA4PdfFromJpegBytes(jpegBytes, offscreen.width, offscreen.height);
+  const recipientSlug = (document.getElementById("letterRecipientName")?.value || CURRENT_LETTER_TYPE)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 32);
+
+  const url = URL.createObjectURL(pdfBlob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${recipientSlug || "letter"}_${todayISO()}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("Downloaded official A4 letterhead PDF (.pdf)!", "success");
+}
+
 function downloadLetterImage(format = "png") {
   const body = (document.getElementById("draftBody")?.value || "").trim();
   if (!body) {
@@ -1309,7 +1513,7 @@ async function updateAccessPin(clearPin) {
 
 async function checkAuthAndBoot() {
   try {
-    const res = await fetch("/api/auth/status");
+    const res = await fetchWithTimeout("/api/auth/status", {}, 8000);
     const auth = await res.json();
     const overlay = document.getElementById("pinOverlay");
     const titleEl = document.getElementById("pinHomeTitle");
@@ -1323,7 +1527,7 @@ async function checkAuthAndBoot() {
     overlay.classList.remove("visible");
     return true;
   } catch (err) {
-    console.error(err);
+    console.error("Auth check failed:", err);
     return true;
   }
 }
@@ -1547,6 +1751,7 @@ async function backupToNeon() {
   const btn = document.getElementById("cloudBackupBtn");
   btn.disabled = true;
   btn.textContent = "Syncing Local + Neon...";
+  startProgress("Saving local backup & uploading snapshot to Neon Cloud...", 8);
   try {
     const res = await fetch("/api/cloud/backup", {
       method: "POST",
@@ -1556,12 +1761,14 @@ async function backupToNeon() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Cloud backup failed");
     updateCloudStatusUI(data.cloud_backup);
+    finishProgress("Backup saved locally & synced to Neon!");
     showToast(
       `Saved locally & synced to Neon! (Snapshot #${data.snapshot_id}, ${Math.round(data.size_bytes / 1024)} KB)`,
       "success"
     );
     loadNeonSnapshots();
   } catch (err) {
+    finishProgress("", true);
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
@@ -1626,9 +1833,19 @@ async function restoreFromNeon(snapshotId) {
   }
 }
 
-// --- Boot ---
+// --- Boot & Auto-Reconnect for Phone PWA ---
 document.addEventListener("DOMContentLoaded", async () => {
   clearDonationForm();
   const ok = await checkAuthAndBoot();
   if (ok) refreshStatus();
+});
+
+window.addEventListener("online", () => {
+  refreshStatus();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    refreshStatus();
+  }
 });

@@ -1,8 +1,8 @@
-const CACHE_NAME = "home-helper-shell-v5";
+const CACHE_NAME = "home-helper-shell-v6";
 const SHELL_ASSETS = [
   "/",
-  "/static/styles.css?v=3",
-  "/static/app.js?v=6",
+  "/static/styles.css?v=4",
+  "/static/app.js?v=7",
   "/static/manifest.json",
   "/static/icon.svg"
 ];
@@ -25,12 +25,12 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Always hit network for live API calls
+  // NEVER intercept or cache live API calls
   if (url.pathname.startsWith("/api/")) {
     return;
   }
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-store" })
       .then((resp) => {
         if (resp.ok && event.request.method === "GET") {
           const clone = resp.clone();

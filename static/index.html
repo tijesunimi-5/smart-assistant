@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <!-- Optional PIN Lock Overlay -->
@@ -52,7 +52,27 @@
     <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">4. Home Profile &amp; Style</button>
   </nav>
 
+  <!-- Sticky Horizontal Loading Progress Bar -->
+  <div id="globalProgressBar" class="progress-banner" role="status" aria-live="polite">
+    <div class="progress-inner">
+      <div class="progress-meta">
+        <span id="globalProgressLabel">Working...</span>
+        <span id="globalProgressPct">0%</span>
+      </div>
+      <div class="progress-track">
+        <div id="globalProgressFill" class="progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
   <main class="container">
+    <div id="serverOfflineBanner" class="alert alert-warn" style="display:none;">
+      <strong>Cannot reach your PC server right now.</strong>
+      Check that: (1) <strong>Tailscale</strong> is switched <strong>ON</strong> on your phone (if away from Wi-Fi), and (2) your PC is awake with Home Helper running.
+      <div class="btn-row" style="margin-top:8px;">
+        <button type="button" class="btn btn-primary btn-sm" onclick="retryConnectionNow()">Retry Connection</button>
+      </div>
+    </div>
     <div id="ollamaBanner" class="alert alert-warn" style="display:none;">
       <strong>Ollama is not running or model not pulled yet.</strong>
       You can still record/upload voice notes, transcribe them, and save donations manually right now!
@@ -309,9 +329,10 @@
 
         <div class="btn-row">
           <button type="button" class="btn btn-success" onclick="saveLetter()">Save to History</button>
-          <button type="button" class="btn btn-primary" onclick="downloadLetterImage('png')">Download WhatsApp Image (.png)</button>
-          <button type="button" class="btn btn-outline" onclick="downloadLetterImage('jpeg')">Download Image (.jpg)</button>
-          <button type="button" class="btn btn-outline" onclick="downloadCurrentLetterDocx()">Download Word (.docx)</button>
+          <button type="button" class="btn btn-primary" onclick="downloadLetterImage('png')">WhatsApp Image (.png)</button>
+          <button type="button" class="btn btn-accent" onclick="downloadLetterPdf()">Official PDF (.pdf)</button>
+          <button type="button" class="btn btn-outline" onclick="downloadCurrentLetterDocx()">Word (.docx)</button>
+          <button type="button" class="btn btn-outline" onclick="downloadLetterImage('jpeg')">Image (.jpg)</button>
           <button type="button" class="btn btn-outline" onclick="copyLetter()">Copy Text</button>
         </div>
       </div>
@@ -516,7 +537,9 @@
       </button>
       <div class="btn-row" style="margin:0;">
         <button type="button" class="btn btn-success btn-sm" onclick="saveLetterheadLayout()">Save Layout</button>
-        <button type="button" class="btn btn-accent btn-sm" onclick="downloadLetterImage('png')">Download PNG</button>
+        <button type="button" class="btn btn-accent btn-sm" onclick="downloadLetterImage('png')">PNG</button>
+        <button type="button" class="btn btn-outline btn-sm" style="background:#fff;" onclick="downloadLetterPdf()">PDF</button>
+        <button type="button" class="btn btn-outline btn-sm" style="background:#fff;" onclick="downloadCurrentLetterDocx()">DOCX</button>
       </div>
     </div>
 
@@ -589,6 +612,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>
