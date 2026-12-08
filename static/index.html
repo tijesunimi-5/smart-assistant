@@ -443,6 +443,33 @@
             <input type="file" id="restoreBackupInput" accept=".zip,application/zip" onchange="restoreBackupZip(this)" />
           </label>
         </div>
+
+        <h3 style="margin-top:22px;">Optional Cloud Backup (Neon PostgreSQL)</h3>
+        <p class="hint" id="cloudStatusHint">
+          100% optional — your app always runs offline first! Whenever you have internet, click below to push an extra safety copy to Neon (or restore onto a new PC if this one ever crashes).
+        </p>
+        <div class="grid-2">
+          <div>
+            <label for="neonUrlInput">Neon Connection String (stored only on this PC, never pushed to GitHub)</label>
+            <input type="password" id="neonUrlInput" placeholder="Paste postgresql://... or psql '...' URL to update" />
+          </div>
+          <div style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="saveNeonUrl()">Save Neon URL</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="testNeonConnection()">Test Connection</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-success" id="cloudBackupBtn" onclick="backupToNeon()">
+            Backup Locally &amp; to Neon Cloud
+          </button>
+          <button type="button" class="btn btn-outline" id="cloudListBtn" onclick="loadNeonSnapshots()">
+            View Cloud Backups
+          </button>
+          <button type="button" class="btn btn-accent" id="cloudRestoreBtn" onclick="restoreFromNeon(null)">
+            Restore Latest from Neon (Offline)
+          </button>
+        </div>
+        <div id="cloudSnapshotsList" style="margin-top:12px;"></div>
       </div>
 
       <div class="card">
@@ -561,6 +588,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

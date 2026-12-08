@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import cloud_backup
 import database as db
 import exporter
 import llm
@@ -202,6 +203,7 @@ async def api_status():
         "profile": _safe_profile(profile),
         "ollama": ollama_info,
         "has_letterhead": _find_letterhead_path() is not None,
+        "cloud_backup": cloud_backup.get_safe_cloud_config(),
     }
 
 
@@ -242,15 +244,12 @@ def api_delete_letterhead():
     return {"deleted": removed}
 
 
-# --- 100% Offline Backup & Restore (.zip containing SQLite DB + Letterhead) ---
+# --- 100% Offline Backup & Restore + Optional Neon Cloud Sync ---
 
-@app.get("/api/backup/download")
-def api_download_backup():
-    """Creates a clean, consistent offline ZIP backup (database + letterhead image)."""
+def _build_backup_zip_bytes() -> tuple[bytes, str]:
+    """Creates a consistent ZIP snapshot (SQLite DB + letterhead) and saves a local copy."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     buf = io.BytesIO()
-
-    # Use SQLite online backup API to a temp file so the snapshot is 100% consistent
     tmp_db = UPLOADS_DIR / f"backup_{uuid.uuid4().hex}.db"
     try:
         src = sqlite3.connect(db.DB_PATH)
@@ -265,11 +264,11 @@ def api_download_backup():
             if lh and lh.exists():
                 zf.write(lh, arcname=lh.name)
 
-        # Also save a local rolling copy inside data/backups/ (ignored by git)
+        zip_bytes = buf.getvalue()
         backups_dir = DATA_DIR / "backups"
         backups_dir.mkdir(parents=True, exist_ok=True)
-        local_copy = backups_dir / f"home_helper_backup_{stamp}.zip"
-        local_copy.write_bytes(buf.getvalue())
+        (backups_dir / f"home_helper_backup_{stamp}.zip").write_bytes(zip_bytes)
+        return zip_bytes, stamp
     finally:
         if tmp_db.exists():
             try:
@@ -277,21 +276,11 @@ def api_download_backup():
             except Exception:
                 pass
 
-    buf.seek(0)
-    return StreamingResponse(
-        buf,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="home_helper_backup_{stamp}.zip"'},
-    )
 
-
-@app.post("/api/backup/restore")
-async def api_restore_backup(backup: UploadFile = File(...)):
-    """Restores SQLite database and optional letterhead image from an offline backup ZIP."""
-    raw = await backup.read()
+def _restore_from_zip_bytes(raw: bytes) -> Dict[str, Any]:
+    """Validates and restores SQLite DB + letterhead image from ZIP bytes (saving a pre-restore copy)."""
     if not raw:
-        raise HTTPException(status_code=400, detail="Uploaded backup file is empty.")
-
+        raise HTTPException(status_code=400, detail="Backup file is empty.")
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile:
@@ -305,7 +294,6 @@ async def api_restore_backup(backup: UploadFile = File(...)):
         tmp_db = UPLOADS_DIR / f"restore_{uuid.uuid4().hex}.db"
         try:
             tmp_db.write_bytes(zf.read("orphanage.db"))
-            # Validate SQLite integrity before overwriting current data
             check_conn = sqlite3.connect(tmp_db)
             tables = {
                 r[0]
@@ -317,7 +305,6 @@ async def api_restore_backup(backup: UploadFile = File(...)):
             if "donations" not in tables or "orphanage_profile" not in tables:
                 raise HTTPException(status_code=400, detail="Database inside ZIP is not a valid Home Helper backup.")
 
-            # Save an automatic safety snapshot before restoring
             backups_dir = DATA_DIR / "backups"
             backups_dir.mkdir(parents=True, exist_ok=True)
             pre_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -346,6 +333,102 @@ async def api_restore_backup(backup: UploadFile = File(...)):
                     tmp_db.unlink()
                 except Exception:
                     pass
+
+
+@app.get("/api/backup/download")
+def api_download_backup():
+    """Creates a clean, consistent offline ZIP backup (database + letterhead image)."""
+    zip_bytes, stamp = _build_backup_zip_bytes()
+    return StreamingResponse(
+        io.BytesIO(zip_bytes),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="home_helper_backup_{stamp}.zip"'},
+    )
+
+
+@app.post("/api/backup/restore")
+async def api_restore_backup(backup: UploadFile = File(...)):
+    """Restores SQLite database and optional letterhead image from an offline backup ZIP."""
+    raw = await backup.read()
+    return _restore_from_zip_bytes(raw)
+
+
+class CloudConfigIn(BaseModel):
+    neon_url: str = ""
+
+
+class CloudBackupPushIn(BaseModel):
+    note: str = ""
+
+
+class CloudRestoreIn(BaseModel):
+    snapshot_id: Optional[int] = None
+
+
+@app.get("/api/cloud/config")
+def api_get_cloud_config():
+    return cloud_backup.get_safe_cloud_config()
+
+
+@app.put("/api/cloud/config")
+def api_save_cloud_config(req: CloudConfigIn):
+    return cloud_backup.save_cloud_config(neon_url=req.neon_url)
+
+
+@app.post("/api/cloud/test")
+def api_test_cloud_connection(req: Optional[CloudConfigIn] = None):
+    try:
+        override = req.neon_url if (req and req.neon_url.strip()) else None
+        return cloud_backup.test_connection(override_url=override)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not connect to Neon (app still works offline): {exc}")
+
+
+@app.post("/api/cloud/backup")
+def api_push_cloud_backup(req: Optional[CloudBackupPushIn] = None):
+    """Saves a local offline backup AND uploads the snapshot + readable mirror to Neon."""
+    zip_bytes, _ = _build_backup_zip_bytes()
+    profile = db.get_profile()
+    donations = db.list_donations()
+    letters = db.list_generated_letters()
+    note = req.note if req else ""
+    try:
+        res = cloud_backup.push_backup_to_neon(
+            zip_bytes=zip_bytes,
+            profile=profile,
+            donations=donations,
+            letters=letters,
+            note=note,
+        )
+        res["cloud_backup"] = cloud_backup.get_safe_cloud_config()
+        return res
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Local backup succeeded, but cloud upload failed (you may be offline): {exc}",
+        )
+
+
+@app.get("/api/cloud/snapshots")
+def api_list_cloud_snapshots():
+    try:
+        return {"snapshots": cloud_backup.list_neon_snapshots(limit=12)}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not load cloud backups (you may be offline): {exc}")
+
+
+@app.post("/api/cloud/restore")
+def api_restore_from_cloud(req: Optional[CloudRestoreIn] = None):
+    """Downloads a Neon snapshot and restores it into local offline SQLite + letterhead."""
+    snap_id = req.snapshot_id if req else None
+    try:
+        snap = cloud_backup.fetch_neon_snapshot_zip(snapshot_id=snap_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not download cloud backup from Neon: {exc}")
+    res = _restore_from_zip_bytes(snap["zip_bytes"])
+    res["snapshot_id"] = snap["id"]
+    res["snapshot_created_at"] = snap["created_at"]
+    return res
 
 
 @app.get("/api/profile")

@@ -99,6 +99,7 @@ async function refreshStatus() {
     const profile = data.profile || {};
     CURRENT_PROFILE = profile;
     fillProfileForm(profile);
+    updateCloudStatusUI(data.cloud_backup || {});
     applyLetterheadConfig(profile.letterhead_config);
     if (data.has_letterhead) {
       loadLetterheadImageFromServer();
@@ -1487,6 +1488,141 @@ async function restoreBackupZip(input) {
     showToast(err.message, "error");
   } finally {
     input.value = "";
+  }
+}
+
+// --- Optional Cloud Backup & Restore (Neon PostgreSQL) ---
+
+function updateCloudStatusUI(cfg) {
+  const hint = document.getElementById("cloudStatusHint");
+  if (!hint) return;
+  if (cfg && cfg.configured) {
+    const last = cfg.last_sync_at ? ` Last sync: ${cfg.last_sync_at} (${cfg.last_sync_status || "OK"}).` : " Ready to sync whenever you are online.";
+    hint.textContent = `Neon configured (${cfg.masked_url}).${last} Everything still runs 100% offline!`;
+  } else {
+    hint.textContent = "Optional — paste your Neon PostgreSQL URL to enable one-click cloud safety backups. Everything still runs 100% offline!";
+  }
+}
+
+async function saveNeonUrl() {
+  const input = document.getElementById("neonUrlInput");
+  const url = (input.value || "").trim();
+  if (!url) {
+    showToast("Paste your Neon postgresql:// URL first.", "error");
+    return;
+  }
+  try {
+    const res = await fetch("/api/cloud/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ neon_url: url }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not save Neon URL");
+    input.value = "";
+    updateCloudStatusUI(data);
+    showToast("Neon URL saved locally (protected by .gitignore)!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function testNeonConnection() {
+  const url = (document.getElementById("neonUrlInput")?.value || "").trim();
+  try {
+    const res = await fetch("/api/cloud/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ neon_url: url }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Connection failed");
+    showToast(`Neon connected! (${data.snapshots_count} cloud backups stored)`, "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function backupToNeon() {
+  const btn = document.getElementById("cloudBackupBtn");
+  btn.disabled = true;
+  btn.textContent = "Syncing Local + Neon...";
+  try {
+    const res = await fetch("/api/cloud/backup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note: "Manual backup from Home Helper" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Cloud backup failed");
+    updateCloudStatusUI(data.cloud_backup);
+    showToast(
+      `Saved locally & synced to Neon! (Snapshot #${data.snapshot_id}, ${Math.round(data.size_bytes / 1024)} KB)`,
+      "success"
+    );
+    loadNeonSnapshots();
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Backup Locally & to Neon Cloud";
+  }
+}
+
+async function loadNeonSnapshots() {
+  const list = document.getElementById("cloudSnapshotsList");
+  list.innerHTML = '<div class="hint">Checking Neon cloud backups...</div>';
+  try {
+    const res = await fetch("/api/cloud/snapshots");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not load snapshots");
+    const snaps = data.snapshots || [];
+    if (snaps.length === 0) {
+      list.innerHTML = '<div class="empty-state">No cloud backups in Neon yet. Click "Backup Locally & to Neon Cloud" above!</div>';
+      return;
+    }
+    list.innerHTML = snaps
+      .map(
+        (s) => `
+      <div class="record-card" style="padding:10px 14px;">
+        <div class="record-header" style="margin-bottom:0;">
+          <div>
+            <div class="record-title">Snapshot #${s.id} — ${escapeHtml(s.home_name)}</div>
+            <div class="record-meta">${escapeHtml(s.created_at)} &bull; ${s.donations_count} donations, ${s.letters_count} letters &bull; ${s.size_kb} KB</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" onclick="restoreFromNeon(${s.id})">Restore Offline</button>
+        </div>
+      </div>
+    `
+      )
+      .join("");
+  } catch (err) {
+    list.innerHTML = `<div class="alert alert-warn">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function restoreFromNeon(snapshotId) {
+  const label = snapshotId ? `Snapshot #${snapshotId}` : "the latest cloud snapshot";
+  if (!confirm(`Download ${label} from Neon and restore it for local offline use? (A safety copy of your current local DB is saved first in data/backups/.)`)) {
+    return;
+  }
+  const btn = document.getElementById("cloudRestoreBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/cloud/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ snapshot_id: snapshotId }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Cloud restore failed");
+    showToast(`Restored Snapshot #${data.snapshot_id} from Neon! You are ready to work 100% offline.`, "success");
+    await refreshStatus();
+    loadSamples();
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
   }
 }
 
