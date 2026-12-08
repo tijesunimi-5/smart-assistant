@@ -341,22 +341,57 @@ async function toggleRecording(target) {
 
 // --- Tab 1: Donation Logging ---
 
+function renumberItemCards() {
+  document.querySelectorAll("#itemsTableBody .item-row").forEach((row, idx) => {
+    const title = row.querySelector(".item-card-num");
+    if (title) title.textContent = `Item #${idx + 1}`;
+  });
+}
+
+function removeItemRow(btn) {
+  btn.closest(".item-row")?.remove();
+  renumberItemCards();
+}
+
 function addItemRow(item = {}) {
-  const tbody = document.getElementById("itemsTableBody");
-  const tr = document.createElement("tr");
+  const container = document.getElementById("itemsTableBody");
+  const row = document.createElement("div");
+  row.className = "item-row";
   const catOptions = CATEGORIES.map(
     (c) => `<option value="${escapeHtml(c)}" ${c === (item.category || "Food & Groceries") ? "selected" : ""}>${escapeHtml(c)}</option>`
   ).join("");
 
-  tr.innerHTML = `
-    <td><input type="text" class="it-name" placeholder="e.g., Rice" value="${escapeHtml(item.item_name || "")}" /></td>
-    <td><select class="it-cat">${catOptions}</select></td>
-    <td><input type="number" step="any" min="0" class="it-qty" value="${item.quantity !== undefined ? item.quantity : 1}" /></td>
-    <td><input type="text" class="it-unit" placeholder="bags/pcs" value="${escapeHtml(item.unit || "pcs")}" /></td>
-    <td><input type="text" class="it-notes" placeholder="Optional note" value="${escapeHtml(item.notes || "")}" /></td>
-    <td><button type="button" class="btn btn-danger-outline btn-sm" onclick="this.closest('tr').remove()">&times;</button></td>
+  row.innerHTML = `
+    <div class="item-mobile-header">
+      <span class="item-card-num">Item</span>
+      <button type="button" class="btn btn-danger-outline btn-sm" onclick="removeItemRow(this)">Remove</button>
+    </div>
+    <div>
+      <span class="mobile-field-label">Item Name</span>
+      <input type="text" class="it-name" placeholder="e.g., Bags of Rice, Indomie, Clothes" value="${escapeHtml(item.item_name || "")}" />
+    </div>
+    <div>
+      <span class="mobile-field-label">Category</span>
+      <select class="it-cat">${catOptions}</select>
+    </div>
+    <div class="item-qty-unit-pair">
+      <div>
+        <span class="mobile-field-label">Quantity</span>
+        <input type="number" step="any" min="0" class="it-qty" value="${item.quantity !== undefined ? item.quantity : 1}" />
+      </div>
+      <div>
+        <span class="mobile-field-label">Unit (bags, cartons, pcs, NGN)</span>
+        <input type="text" class="it-unit" placeholder="bags/pcs" value="${escapeHtml(item.unit || "pcs")}" />
+      </div>
+    </div>
+    <div>
+      <span class="mobile-field-label">Item Note (Optional)</span>
+      <input type="text" class="it-notes" placeholder="e.g., 50kg, children's sizes" value="${escapeHtml(item.notes || "")}" />
+    </div>
+    <button type="button" class="btn btn-danger-outline btn-sm item-remove-desktop" onclick="removeItemRow(this)" title="Remove item">&times;</button>
   `;
-  tbody.appendChild(tr);
+  container.appendChild(row);
+  renumberItemCards();
 }
 
 function clearDonationForm() {
@@ -418,7 +453,7 @@ async function extractDonation() {
 
 async function saveDonation() {
   const items = [];
-  document.querySelectorAll("#itemsTableBody tr").forEach((tr) => {
+  document.querySelectorAll("#itemsTableBody .item-row").forEach((tr) => {
     const item_name = tr.querySelector(".it-name").value.trim();
     if (!item_name) return;
     items.push({

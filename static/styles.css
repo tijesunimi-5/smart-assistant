@@ -364,24 +364,110 @@ textarea {
   50% { opacity: 0.72; }
 }
 
-/* Items Editor Table */
-.items-table {
-  width: 100%;
-  border-collapse: collapse;
+/* Items Editor (Wide Cards on Mobile, Clean Grid on Desktop) */
+.items-desktop-header {
+  display: grid;
+  grid-template-columns: 2.2fr 1.6fr 0.75fr 1fr 1.5fr 40px;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 10px;
+}
+
+.items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-top: 8px;
 }
 
-.items-table th {
-  text-align: left;
-  font-size: 0.8rem;
-  color: var(--muted);
-  padding: 6px 6px;
-  border-bottom: 1px solid var(--border);
+.item-row {
+  display: grid;
+  grid-template-columns: 2.2fr 1.6fr 0.75fr 1fr 1.5fr 40px;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
 }
 
-.items-table td {
-  padding: 6px 4px;
-  vertical-align: middle;
+.item-row .item-mobile-header {
+  display: none;
+}
+
+.item-row .mobile-field-label {
+  display: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.item-row .item-qty-unit-pair {
+  display: contents;
+}
+
+.item-row .item-remove-desktop {
+  display: inline-flex;
+}
+
+@media (max-width: 780px) {
+  .items-desktop-header {
+    display: none;
+  }
+
+  .items-list {
+    gap: 14px;
+    margin-top: 12px;
+  }
+
+  .item-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    background: var(--surface-alt);
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 14px;
+  }
+
+  .item-row .item-mobile-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #dbe4e7;
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--primary);
+  }
+
+  .item-row .mobile-field-label {
+    display: block;
+  }
+
+  .item-row .item-qty-unit-pair {
+    display: grid;
+    grid-template-columns: 1fr 1.3fr;
+    gap: 10px;
+  }
+
+  .item-row .item-remove-desktop {
+    display: none;
+  }
+
+  input[type="text"],
+  input[type="date"],
+  input[type="number"],
+  input[type="email"],
+  input[type="password"],
+  select,
+  textarea {
+    font-size: 16px;
+    padding: 11px 12px;
+  }
 }
 
 /* Stats */

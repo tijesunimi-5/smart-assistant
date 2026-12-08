@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <!-- Optional PIN Lock Overlay -->
@@ -148,24 +148,20 @@
           </div>
         </div>
 
-        <div style="margin-top:18px; overflow-x:auto;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div style="margin-top:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <h3 style="margin:0;">Items Received</h3>
             <button type="button" class="btn btn-outline btn-sm" onclick="addItemRow()">+ Add Item</button>
           </div>
-          <table class="items-table">
-            <thead>
-              <tr>
-                <th style="width:28%;">Item Name</th>
-                <th style="width:22%;">Category</th>
-                <th style="width:11%;">Qty</th>
-                <th style="width:14%;">Unit</th>
-                <th style="width:20%;">Item Note</th>
-                <th style="width:5%;"></th>
-              </tr>
-            </thead>
-            <tbody id="itemsTableBody"></tbody>
-          </table>
+          <div class="items-desktop-header">
+            <span>Item Name</span>
+            <span>Category</span>
+            <span>Qty</span>
+            <span>Unit</span>
+            <span>Item Note</span>
+            <span></span>
+          </div>
+          <div id="itemsTableBody" class="items-list"></div>
         </div>
 
         <div class="btn-row" style="margin-top:18px;">
@@ -612,6 +608,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>
