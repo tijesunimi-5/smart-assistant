@@ -1,0 +1,25 @@
+# Private Orphanage Data (NEVER commit to GitHub!)
+data/
+uploads/
+*.db
+*.sqlite
+*.sqlite3
+*.zip
+
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment & local secrets
+.env
+.env.*
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

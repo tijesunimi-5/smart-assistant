@@ -1,0 +1,682 @@
+import hashlib
+import hmac
+import io
+import shutil
+import socket
+import sqlite3
+import uuid
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import database as db
+import exporter
+import llm
+import transcriber
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+UPLOADS_DIR = BASE_DIR / "uploads"
+DATA_DIR = BASE_DIR / "data"
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _find_letterhead_path() -> Optional[Path]:
+    for ext in ALLOWED_IMAGE_EXTS:
+        p = DATA_DIR / f"letterhead{ext}"
+        if p.exists():
+            return p
+    return None
+
+app = FastAPI(title="Home Helper — Orphanage AI Assistant")
+
+db.init_db()
+
+AUTH_COOKIE_NAME = "hh_auth"
+PUBLIC_API_PATHS = {"/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+
+
+def _compute_pin_token(pin: str) -> str:
+    return hashlib.sha256(f"home-helper-pin-v1::{pin}".encode("utf-8")).hexdigest()
+
+
+def _is_authenticated(request: Request) -> bool:
+    profile = db.get_profile()
+    pin = (profile.get("access_pin") or "").strip()
+    if not pin:
+        return True
+    cookie_val = request.cookies.get(AUTH_COOKIE_NAME, "")
+    expected = _compute_pin_token(pin)
+    return hmac.compare_digest(cookie_val, expected)
+
+
+@app.middleware("http")
+async def pin_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and path not in PUBLIC_API_PATHS:
+        if not _is_authenticated(request):
+            return JSONResponse(status_code=401, content={"detail": "PIN required", "locked": True})
+    return await call_next(request)
+
+
+def get_local_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+# --- Pydantic Schemas ---
+
+class DonationItemIn(BaseModel):
+    item_name: str
+    category: str = "Other"
+    quantity: float = 1
+    unit: str = "pcs"
+    notes: str = ""
+
+
+class DonationIn(BaseModel):
+    received_date: Optional[str] = None
+    donor_name: str = "Anonymous Visitor"
+    donor_org: str = ""
+    donor_phone: str = ""
+    donor_email: str = ""
+    notes: str = ""
+    raw_transcript: str = ""
+    thank_you_sent: Optional[bool] = False
+    items: List[DonationItemIn] = []
+
+
+class ExtractRequest(BaseModel):
+    transcript: str
+
+
+class LetterDraftRequest(BaseModel):
+    letter_type: str = "appreciation"
+    prompt_notes: str
+    recipient_name: str = ""
+    recipient_org: str = ""
+    donation_id: Optional[int] = None
+
+
+class LetterSaveRequest(BaseModel):
+    letter_type: str = "appreciation"
+    recipient_name: str = ""
+    recipient_org: str = ""
+    donation_id: Optional[int] = None
+    prompt_notes: str = ""
+    subject: str = ""
+    body: str
+    mark_thank_you_sent: bool = False
+
+
+class LetterSampleIn(BaseModel):
+    letter_type: str = "appreciation"
+    title: str
+    content: str
+
+
+class ThankYouUpdate(BaseModel):
+    sent: bool
+
+
+class NarrativeReportRequest(BaseModel):
+    date_from: str = ""
+    date_to: str = ""
+    category: str = ""
+    search: str = ""
+
+
+class PinLoginRequest(BaseModel):
+    pin: str
+
+
+# --- Auth / Optional PIN Lock ---
+
+@app.get("/api/auth/status")
+def api_auth_status(request: Request):
+    profile = db.get_profile()
+    pin_enabled = bool((profile.get("access_pin") or "").strip())
+    return {
+        "pin_enabled": pin_enabled,
+        "authenticated": _is_authenticated(request),
+        "home_name": profile.get("home_name") or "Home Helper",
+    }
+
+
+@app.post("/api/auth/login")
+def api_auth_login(req: PinLoginRequest, response: Response):
+    profile = db.get_profile()
+    saved_pin = (profile.get("access_pin") or "").strip()
+    if not saved_pin:
+        return {"ok": True}
+    if not hmac.compare_digest(req.pin.strip(), saved_pin):
+        raise HTTPException(status_code=401, detail="Incorrect PIN. Please try again.")
+    token = _compute_pin_token(saved_pin)
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        max_age=90 * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+    )
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(response: Response):
+    response.delete_cookie(AUTH_COOKIE_NAME)
+    return {"ok": True}
+
+
+def _safe_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(profile)
+    out["pin_enabled"] = bool((out.pop("access_pin", "") or "").strip())
+    return out
+
+
+# --- Health & System Status ---
+
+@app.get("/api/status")
+async def api_status():
+    profile = db.get_profile()
+    ollama_info = await llm.check_ollama_status(profile.get("ollama_url") or "http://localhost:11434")
+    return {
+        "ok": True,
+        "local_ip": get_local_ip(),
+        "categories": db.CATEGORIES,
+        "profile": _safe_profile(profile),
+        "ollama": ollama_info,
+        "has_letterhead": _find_letterhead_path() is not None,
+    }
+
+
+@app.get("/api/letterhead")
+def api_get_letterhead():
+    path = _find_letterhead_path()
+    if not path:
+        raise HTTPException(status_code=404, detail="No letterhead image uploaded yet.")
+    return FileResponse(str(path), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/letterhead")
+async def api_upload_letterhead(image: UploadFile = File(...)):
+    suffix = Path(image.filename or "letterhead.png").suffix.lower()
+    if suffix not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Please upload a PNG, JPG, or WEBP image.")
+    content = await image.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty.")
+    # Remove any old letterhead with a different extension
+    for ext in ALLOWED_IMAGE_EXTS:
+        old = DATA_DIR / f"letterhead{ext}"
+        if old.exists():
+            old.unlink()
+    target = DATA_DIR / f"letterhead{suffix}"
+    target.write_bytes(content)
+    return {"ok": True, "filename": target.name}
+
+
+@app.delete("/api/letterhead")
+def api_delete_letterhead():
+    removed = False
+    for ext in ALLOWED_IMAGE_EXTS:
+        old = DATA_DIR / f"letterhead{ext}"
+        if old.exists():
+            old.unlink()
+            removed = True
+    return {"deleted": removed}
+
+
+# --- 100% Offline Backup & Restore (.zip containing SQLite DB + Letterhead) ---
+
+@app.get("/api/backup/download")
+def api_download_backup():
+    """Creates a clean, consistent offline ZIP backup (database + letterhead image)."""
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    buf = io.BytesIO()
+
+    # Use SQLite online backup API to a temp file so the snapshot is 100% consistent
+    tmp_db = UPLOADS_DIR / f"backup_{uuid.uuid4().hex}.db"
+    try:
+        src = sqlite3.connect(db.DB_PATH)
+        dst = sqlite3.connect(tmp_db)
+        src.backup(dst)
+        dst.close()
+        src.close()
+
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(tmp_db, arcname="orphanage.db")
+            lh = _find_letterhead_path()
+            if lh and lh.exists():
+                zf.write(lh, arcname=lh.name)
+
+        # Also save a local rolling copy inside data/backups/ (ignored by git)
+        backups_dir = DATA_DIR / "backups"
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        local_copy = backups_dir / f"home_helper_backup_{stamp}.zip"
+        local_copy.write_bytes(buf.getvalue())
+    finally:
+        if tmp_db.exists():
+            try:
+                tmp_db.unlink()
+            except Exception:
+                pass
+
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="home_helper_backup_{stamp}.zip"'},
+    )
+
+
+@app.post("/api/backup/restore")
+async def api_restore_backup(backup: UploadFile = File(...)):
+    """Restores SQLite database and optional letterhead image from an offline backup ZIP."""
+    raw = await backup.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded backup file is empty.")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="Invalid ZIP file. Please upload a Home Helper backup .zip.")
+
+    with zf:
+        names = zf.namelist()
+        if "orphanage.db" not in names:
+            raise HTTPException(status_code=400, detail="Backup ZIP is missing orphanage.db.")
+
+        tmp_db = UPLOADS_DIR / f"restore_{uuid.uuid4().hex}.db"
+        try:
+            tmp_db.write_bytes(zf.read("orphanage.db"))
+            # Validate SQLite integrity before overwriting current data
+            check_conn = sqlite3.connect(tmp_db)
+            tables = {
+                r[0]
+                for r in check_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            check_conn.close()
+            if "donations" not in tables or "orphanage_profile" not in tables:
+                raise HTTPException(status_code=400, detail="Database inside ZIP is not a valid Home Helper backup.")
+
+            # Save an automatic safety snapshot before restoring
+            backups_dir = DATA_DIR / "backups"
+            backups_dir.mkdir(parents=True, exist_ok=True)
+            pre_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            if db.DB_PATH.exists():
+                shutil.copy2(db.DB_PATH, backups_dir / f"pre_restore_{pre_stamp}.db")
+
+            shutil.copy2(tmp_db, db.DB_PATH)
+            db.init_db()
+
+            restored_letterhead = False
+            for name in names:
+                p = Path(name)
+                if p.stem == "letterhead" and p.suffix.lower() in ALLOWED_IMAGE_EXTS:
+                    for ext in ALLOWED_IMAGE_EXTS:
+                        old = DATA_DIR / f"letterhead{ext}"
+                        if old.exists():
+                            old.unlink()
+                    (DATA_DIR / f"letterhead{p.suffix.lower()}").write_bytes(zf.read(name))
+                    restored_letterhead = True
+                    break
+
+            return {"ok": True, "restored_letterhead": restored_letterhead}
+        finally:
+            if tmp_db.exists():
+                try:
+                    tmp_db.unlink()
+                except Exception:
+                    pass
+
+
+@app.get("/api/profile")
+def api_get_profile():
+    return _safe_profile(db.get_profile())
+
+
+@app.put("/api/profile")
+def api_update_profile(payload: Dict[str, Any], response: Response):
+    # Only change access_pin if caller explicitly asked to update it
+    data = dict(payload)
+    pin_changed = False
+    new_pin = ""
+    if "new_access_pin" in data:
+        new_pin = str(data.pop("new_access_pin") or "").strip()
+        data["access_pin"] = new_pin
+        pin_changed = True
+    else:
+        data.pop("access_pin", None)
+
+    updated = db.update_profile(data)
+    if pin_changed:
+        if new_pin:
+            response.set_cookie(
+                key=AUTH_COOKIE_NAME,
+                value=_compute_pin_token(new_pin),
+                max_age=90 * 24 * 3600,
+                httponly=True,
+                samesite="lax",
+            )
+        else:
+            response.delete_cookie(AUTH_COOKIE_NAME)
+    return _safe_profile(updated)
+
+
+# --- Voice Note Transcription ---
+
+@app.post("/api/transcribe")
+async def api_transcribe(audio: UploadFile = File(...)):
+    suffix = Path(audio.filename or "voice.ogg").suffix.lower() or ".ogg"
+    temp_path = UPLOADS_DIR / f"{uuid.uuid4().hex}{suffix}"
+    try:
+        content = await audio.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+        temp_path.write_bytes(content)
+
+        profile = db.get_profile()
+        model_size = profile.get("whisper_model") or "base"
+        result = transcriber.transcribe_audio(temp_path, model_size=model_size)
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not transcribe audio: {exc}")
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+# --- AI Donation Extraction ---
+
+@app.post("/api/extract-donation")
+async def api_extract_donation(req: ExtractRequest):
+    if not req.transcript.strip():
+        raise HTTPException(status_code=400, detail="Please enter or transcribe a voice note first.")
+    profile = db.get_profile()
+    try:
+        extracted = await llm.extract_donation_from_text(req.transcript.strip(), profile)
+        return extracted
+    except llm.OllamaError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to extract donation details: {exc}")
+
+
+# --- Donations CRUD & Reports ---
+
+@app.get("/api/donations")
+def api_list_donations(
+    search: str = Query(default=""),
+    category: str = Query(default=""),
+    date_from: str = Query(default=""),
+    date_to: str = Query(default=""),
+    thank_you: str = Query(default=""),
+):
+    donations = db.list_donations(
+        search=search,
+        category=category,
+        date_from=date_from,
+        date_to=date_to,
+        thank_you=thank_you,
+    )
+    stats = db.get_donation_stats(date_from=date_from, date_to=date_to)
+    return {"donations": donations, "stats": stats}
+
+
+@app.post("/api/donations")
+def api_create_donation(donation: DonationIn):
+    return db.create_donation(donation.model_dump())
+
+
+@app.get("/api/donations/{donation_id}")
+def api_get_donation(donation_id: int):
+    record = db.get_donation(donation_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Donation record not found.")
+    return record
+
+
+@app.put("/api/donations/{donation_id}")
+def api_update_donation(donation_id: int, donation: DonationIn):
+    updated = db.update_donation(donation_id, donation.model_dump())
+    if not updated:
+        raise HTTPException(status_code=404, detail="Donation record not found.")
+    return updated
+
+
+@app.patch("/api/donations/{donation_id}/thank-you")
+def api_toggle_thank_you(donation_id: int, body: ThankYouUpdate):
+    updated = db.set_thank_you_status(donation_id, body.sent)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Donation record not found.")
+    return updated
+
+
+@app.delete("/api/donations/{donation_id}")
+def api_delete_donation(donation_id: int):
+    if not db.delete_donation(donation_id):
+        raise HTTPException(status_code=404, detail="Donation record not found.")
+    return {"deleted": True}
+
+
+@app.get("/api/reports/export")
+def api_export_report(
+    fmt: str = Query(default="xlsx"),
+    search: str = Query(default=""),
+    category: str = Query(default=""),
+    date_from: str = Query(default=""),
+    date_to: str = Query(default=""),
+    thank_you: str = Query(default=""),
+):
+    donations = db.list_donations(
+        search=search,
+        category=category,
+        date_from=date_from,
+        date_to=date_to,
+        thank_you=thank_you,
+    )
+    stamp = datetime.now().strftime("%Y%m%d")
+    if fmt.lower() == "csv":
+        stream = exporter.export_donations_csv(donations)
+        return StreamingResponse(
+            stream,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="donations_report_{stamp}.csv"'},
+        )
+    profile = db.get_profile()
+    stream = exporter.export_donations_excel(donations, profile, date_from=date_from, date_to=date_to)
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="donations_report_{stamp}.xlsx"'},
+    )
+
+
+@app.post("/api/reports/summary")
+async def api_narrative_report(req: NarrativeReportRequest):
+    donations = db.list_donations(
+        search=req.search,
+        category=req.category,
+        date_from=req.date_from,
+        date_to=req.date_to,
+    )
+    profile = db.get_profile()
+    try:
+        summary = await llm.generate_narrative_report(
+            donations, profile, date_from=req.date_from, date_to=req.date_to
+        )
+        return {"summary": summary, "count": len(donations)}
+    except llm.OllamaError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+# --- Letter Samples (Style Reference) ---
+
+@app.get("/api/letter-samples")
+def api_list_samples(letter_type: str = Query(default="")):
+    return {"samples": db.list_letter_samples(letter_type=letter_type)}
+
+
+@app.post("/api/letter-samples")
+def api_create_sample(sample: LetterSampleIn):
+    if not sample.title.strip() or not sample.content.strip():
+        raise HTTPException(status_code=400, detail="Title and sample text are required.")
+    return db.create_letter_sample(sample.letter_type, sample.title, sample.content)
+
+
+@app.delete("/api/letter-samples/{sample_id}")
+def api_delete_sample(sample_id: int):
+    if not db.delete_letter_sample(sample_id):
+        raise HTTPException(status_code=404, detail="Sample not found.")
+    return {"deleted": True}
+
+
+# --- Letter & Newsletter Drafting + History + Word Export ---
+
+@app.post("/api/letters/draft")
+async def api_draft_letter(req: LetterDraftRequest):
+    if not req.prompt_notes.strip() and not req.donation_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Please speak or type a few words (or link a donation record) to draft the letter.",
+        )
+    profile = db.get_profile()
+    samples = db.list_letter_samples(letter_type=req.letter_type)
+    if not samples:
+        samples = db.list_letter_samples()
+
+    donation = db.get_donation(req.donation_id) if req.donation_id else None
+    recipient_name = req.recipient_name or (donation["donor_name"] if donation else "")
+    recipient_org = req.recipient_org or (donation["donor_org"] if donation else "")
+
+    try:
+        draft = await llm.draft_letter(
+            letter_type=req.letter_type,
+            prompt_notes=req.prompt_notes.strip() or "Write a warm appreciation letter for this donation.",
+            profile=profile,
+            samples=samples,
+            donation=donation,
+            recipient_name=recipient_name,
+            recipient_org=recipient_org,
+        )
+        return {
+            "subject": draft["subject"],
+            "body": draft["body"],
+            "recipient_name": recipient_name,
+            "recipient_org": recipient_org,
+        }
+    except llm.OllamaError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.get("/api/letters")
+def api_list_letters():
+    return {"letters": db.list_generated_letters()}
+
+
+@app.post("/api/letters")
+def api_save_letter(req: LetterSaveRequest):
+    return db.save_generated_letter(req.model_dump())
+
+
+@app.put("/api/letters/{letter_id}")
+def api_update_letter(letter_id: int, payload: Dict[str, Any]):
+    updated = db.update_generated_letter(letter_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Letter not found.")
+    return updated
+
+
+@app.delete("/api/letters/{letter_id}")
+def api_delete_letter(letter_id: int):
+    if not db.delete_generated_letter(letter_id):
+        raise HTTPException(status_code=404, detail="Letter not found.")
+    return {"deleted": True}
+
+
+@app.post("/api/letters/export-docx")
+def api_export_letter_docx_direct(payload: Dict[str, Any]):
+    profile = db.get_profile()
+    stream = exporter.export_letter_docx(payload, profile)
+    safe_type = (payload.get("letter_type") or "letter").replace(" ", "_").lower()
+    stamp = datetime.now().strftime("%Y%m%d")
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{safe_type}_{stamp}.docx"'},
+    )
+
+
+@app.get("/api/letters/{letter_id}/docx")
+def api_export_saved_letter_docx(letter_id: int):
+    letter = db.get_generated_letter(letter_id)
+    if not letter:
+        raise HTTPException(status_code=404, detail="Letter not found.")
+    profile = db.get_profile()
+    stream = exporter.export_letter_docx(letter, profile)
+    safe_type = (letter.get("letter_type") or "letter").replace(" ", "_").lower()
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{safe_type}_{letter_id}.docx"'},
+    )
+
+
+# --- Static UI ---
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/manifest.json")
+def serve_manifest():
+    return FileResponse(str(STATIC_DIR / "manifest.json"), media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def serve_sw():
+    return FileResponse(
+        str(STATIC_DIR / "sw.js"),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/")
+def serve_index():
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    local_ip = get_local_ip()
+    print("\n" + "=" * 60)
+    print("  Home Helper — Orphanage AI Assistant")
+    print("=" * 60)
+    print("  Open on this PC:    http://localhost:8000")
+    print(f"  Open on your Phone: http://{local_ip}:8000  (same Wi-Fi)")
+    print("=" * 60 + "\n")
+    uvicorn.run(app, host="0.0.0.0", port=8000)

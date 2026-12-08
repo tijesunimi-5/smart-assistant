@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1e4e5f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Home Helper" />
+  <title>Home Helper — Orphanage AI Assistant</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
+</head>
+<body>
+  <!-- Optional PIN Lock Overlay -->
+  <div id="pinOverlay" class="pin-overlay">
+    <div class="pin-card">
+      <img src="/static/icon.svg" alt="Home Helper" width="64" height="64" style="border-radius:14px;" />
+      <h2 id="pinHomeTitle">Home Helper</h2>
+      <p class="hint" style="margin-bottom:6px;">Enter your private access PIN to open the orphanage assistant.</p>
+      <input type="password" id="pinUnlockInput" inputmode="numeric" placeholder="••••" onkeydown="if(event.key==='Enter') submitPinUnlock()" />
+      <button type="button" class="btn btn-primary" style="width:100%;" onclick="submitPinUnlock()">Unlock</button>
+      <div id="pinErrorMsg" style="color:#b91c1c; font-size:0.85rem; margin-top:10px;"></div>
+    </div>
+  </div>
+  <header class="topbar">
+    <div class="brand">
+      <h1 id="headerHomeName">Home Helper</h1>
+      <p id="headerSubtitle">Local Voice &amp; Letter Assistant for Your Home (Offline &amp; Private)</p>
+    </div>
+    <div class="status-bar">
+      <button class="pill" id="installPwaBtn" style="display:none; background:#d97706;" onclick="installPwaApp()">
+        Install App
+      </button>
+      <span class="pill" id="phoneLinkPill" title="Open this address on a phone connected to the same Wi-Fi">
+        Phone Wi-Fi: loading...
+      </span>
+      <button class="pill offline" id="ollamaPill" onclick="switchTab('settings')">
+        <span class="dot"></span>
+        <span id="ollamaPillText">Checking Ollama...</span>
+      </button>
+    </div>
+  </header>
+
+  <nav class="nav-tabs">
+    <button class="tab-btn active" data-tab="log" onclick="switchTab('log')">1. Log Donation</button>
+    <button class="tab-btn" data-tab="records" onclick="switchTab('records')">2. Records &amp; Reports</button>
+    <button class="tab-btn" data-tab="letters" onclick="switchTab('letters')">3. Letter Writer</button>
+    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">4. Home Profile &amp; Style</button>
+  </nav>
+
+  <main class="container">
+    <div id="ollamaBanner" class="alert alert-warn" style="display:none;">
+      <strong>Ollama is not running or model not pulled yet.</strong>
+      You can still record/upload voice notes, transcribe them, and save donations manually right now!
+      Once Ollama finishes installing, open Command Prompt and run:
+      <div><span class="code-box">ollama pull qwen2.5:3b</span></div>
+    </div>
+
+    <!-- ==================== TAB 1: LOG DONATION ==================== -->
+    <section id="tab-log" class="tab-panel active">
+      <div class="card">
+        <h2>Step 1: Upload WhatsApp Voice Note or Speak</h2>
+        <p class="hint">
+          Upload a WhatsApp voice note (<code>.ogg</code>, <code>.opus</code>, <code>.m4a</code>, <code>.mp3</code>, <code>.wav</code>) or record directly. English &amp; light Pidgin both work!
+        </p>
+
+        <div class="voice-box">
+          <div class="voice-actions">
+            <label class="file-label">
+              Upload Voice Note
+              <input type="file" id="donationAudioFile" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.webm" onchange="handleDonationAudioUpload(this)" />
+            </label>
+            <button type="button" class="btn btn-outline" id="donationRecordBtn" onclick="toggleRecording('donation')">
+              Record Mic
+            </button>
+            <span id="donationAudioStatus" class="hint" style="margin:0;"></span>
+          </div>
+        </div>
+
+        <label for="donationTranscript">Transcript (or type/paste a quick note)</label>
+        <textarea id="donationTranscript" rows="3" placeholder="Example: Today Sister Grace from Hope Church brought 5 bags of rice, 3 cartons of Indomie noodles, and 2 boxes of Pampers for the little ones. Her phone is 0803..."></textarea>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-accent" id="extractBtn" onclick="extractDonation()">
+            Extract Details with AI
+          </button>
+          <button type="button" class="btn btn-outline" onclick="clearDonationForm()">
+            Clear Form
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Step 2: Review &amp; Save to Database</h2>
+        <p class="hint">Always double-check names and quantities before saving — your database stays 100% accurate.</p>
+
+        <div class="grid-3">
+          <div>
+            <label for="donDate">Date Received</label>
+            <input type="date" id="donDate" />
+          </div>
+          <div>
+            <label for="donName">Donor / Visitor Name</label>
+            <input type="text" id="donName" placeholder="e.g., Mrs. Ade or Anonymous Visitor" />
+          </div>
+          <div>
+            <label for="donOrg">Organization / Church / Group (Optional)</label>
+            <input type="text" id="donOrg" placeholder="e.g., Grace Fellowship" />
+          </div>
+        </div>
+
+        <div class="grid-3" style="margin-top:12px;">
+          <div>
+            <label for="donPhone">Phone (Optional)</label>
+            <input type="text" id="donPhone" placeholder="e.g., 080..." />
+          </div>
+          <div>
+            <label for="donEmail">Email (Optional)</label>
+            <input type="email" id="donEmail" placeholder="e.g., donor@email.com" />
+          </div>
+          <div>
+            <label for="donNotes">Visit Notes</label>
+            <input type="text" id="donNotes" placeholder="e.g., Prayed with the kids, promised to return in Dec" />
+          </div>
+        </div>
+
+        <div style="margin-top:18px; overflow-x:auto;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 style="margin:0;">Items Received</h3>
+            <button type="button" class="btn btn-outline btn-sm" onclick="addItemRow()">+ Add Item</button>
+          </div>
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th style="width:28%;">Item Name</th>
+                <th style="width:22%;">Category</th>
+                <th style="width:11%;">Qty</th>
+                <th style="width:14%;">Unit</th>
+                <th style="width:20%;">Item Note</th>
+                <th style="width:5%;"></th>
+              </tr>
+            </thead>
+            <tbody id="itemsTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="btn-row" style="margin-top:18px;">
+          <button type="button" class="btn btn-success" id="saveDonationBtn" onclick="saveDonation()">
+            Save Donation Record
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: RECORDS & REPORTS ==================== -->
+    <section id="tab-records" class="tab-panel">
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="stat-card">
+          <div class="stat-num" id="statVisits">0</div>
+          <div class="stat-label">Donor Visits</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="statDonors">0</div>
+          <div class="stat-label">Unique Donors</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="statItems">0</div>
+          <div class="stat-label">Item Entries</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num" id="statPending">0</div>
+          <div class="stat-label">Pending Thank-You Letters</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Filter Records &amp; Generate Reports</h2>
+        <div class="grid-4">
+          <div>
+            <label for="fltSearch">Search Donor or Item</label>
+            <input type="text" id="fltSearch" placeholder="e.g., rice, Mrs. Ade..." oninput="debounceLoadDonations()" />
+          </div>
+          <div>
+            <label for="fltCategory">Category</label>
+            <select id="fltCategory" onchange="loadDonations()">
+              <option value="">All Categories</option>
+            </select>
+          </div>
+          <div>
+            <label for="fltFrom">From Date</label>
+            <input type="date" id="fltFrom" onchange="loadDonations()" />
+          </div>
+          <div>
+            <label for="fltTo">To Date</label>
+            <input type="date" id="fltTo" onchange="loadDonations()" />
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <select id="fltThankYou" onchange="loadDonations()" style="width:auto; min-width:170px;">
+            <option value="">All Thank-You Status</option>
+            <option value="0">Pending Thank-You</option>
+            <option value="1">Thank-You Sent</option>
+          </select>
+          <button type="button" class="btn btn-primary btn-sm" onclick="downloadReport('xlsx')">
+            Download Excel (.xlsx)
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadReport('csv')">
+            Download CSV
+          </button>
+          <button type="button" class="btn btn-accent btn-sm" id="aiSummaryBtn" onclick="generateNarrativeReport()">
+            Generate AI Summary Report
+          </button>
+        </div>
+
+        <div id="aiSummaryBox" style="display:none;">
+          <div class="summary-output" id="aiSummaryText"></div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyText('aiSummaryText')">Copy Report</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('aiSummaryBox').style.display='none'">Hide</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Saved Donation Records</h2>
+        <div id="donationsList">
+          <div class="empty-state">Loading records...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: LETTER WRITER ==================== -->
+    <section id="tab-letters" class="tab-panel">
+      <div class="card">
+        <h2>Draft a Letter or Newsletter from a Few Words</h2>
+        <p class="hint">
+          Your uncle can just record a 15-second voice note (or type 2 lines) — the assistant uses your home's profile, past writing samples, and donation records to write the full document.
+        </p>
+
+        <label>1. Choose Document Type</label>
+        <div class="type-pills" id="letterTypePills">
+          <button type="button" class="type-pill active" data-type="appreciation" onclick="selectLetterType('appreciation')">Appreciation Letter</button>
+          <button type="button" class="type-pill" data-type="request" onclick="selectLetterType('request')">Request / Support Letter</button>
+          <button type="button" class="type-pill" data-type="newsletter" onclick="selectLetterType('newsletter')">Newsletter / Update</button>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:12px;">
+          <div>
+            <label for="letterDonationSelect">Link a Saved Donation (Optional)</label>
+            <select id="letterDonationSelect" onchange="onSelectLinkedDonation()">
+              <option value="">-- None --</option>
+            </select>
+          </div>
+          <div>
+            <label for="letterRecipientName">Recipient Salutation / Name</label>
+            <input type="text" id="letterRecipientName" placeholder="e.g., Dear Mrs. Ade, or Her Excellency, Senator..." oninput="renderLetterImagePreview()" />
+          </div>
+          <div>
+            <label for="letterRecipientOrg">Recipient Office / Address (Bold lines, optional)</label>
+            <textarea id="letterRecipientOrg" rows="2" placeholder="e.g., The Office of...&#10;Abuja." oninput="renderLetterImagePreview()"></textarea>
+          </div>
+        </div>
+
+        <div class="voice-box">
+          <div class="voice-actions">
+            <label class="file-label">
+              Upload Uncle's Voice Note
+              <input type="file" id="letterAudioFile" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.webm" onchange="handleLetterAudioUpload(this)" />
+            </label>
+            <button type="button" class="btn btn-outline" id="letterRecordBtn" onclick="toggleRecording('letter')">
+              Record Mic
+            </button>
+            <span id="letterAudioStatus" class="hint" style="margin:0;"></span>
+          </div>
+        </div>
+
+        <label for="letterPromptNotes">Founder's Brief Words / Key Points</label>
+        <textarea id="letterPromptNotes" rows="3" placeholder="Example: Thank them for the rice and clothes, tell them the 230 children are doing well in school, and pray God blesses them."></textarea>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-accent" id="draftLetterBtn" onclick="draftLetter()">
+            Draft Letter with AI
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Letter Editor &amp; Export</h2>
+        <div style="margin-bottom:10px;">
+          <label for="draftSubject">Subject / Title</label>
+          <input type="text" id="draftSubject" placeholder="Letter subject line..." oninput="renderLetterImagePreview()" />
+        </div>
+        <div>
+          <label for="draftBody">Letter Body (edit freely before exporting)</label>
+          <textarea id="draftBody" rows="12" placeholder="Your generated letter will appear here..." oninput="renderLetterImagePreview()"></textarea>
+        </div>
+
+        <div class="btn-row" style="margin-top:14px;">
+          <label style="display:inline-flex; align-items:center; gap:6px; margin:0; font-weight:500;">
+            <input type="checkbox" id="markThankYouCheck" checked />
+            Mark linked donation as "Thank-You Sent"
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-success" onclick="saveLetter()">Save to History</button>
+          <button type="button" class="btn btn-primary" onclick="downloadLetterImage('png')">Download WhatsApp Image (.png)</button>
+          <button type="button" class="btn btn-outline" onclick="downloadLetterImage('jpeg')">Download Image (.jpg)</button>
+          <button type="button" class="btn btn-outline" onclick="downloadCurrentLetterDocx()">Download Word (.docx)</button>
+          <button type="button" class="btn btn-outline" onclick="copyLetter()">Copy Text</button>
+        </div>
+      </div>
+
+      <div class="card" id="letterPreviewCard">
+        <h2>Letterhead Image Preview (Ready for WhatsApp!)</h2>
+        <p class="hint">
+          Upload your official letterhead image once, then use the expandable <strong>Tweak Layout &amp; Style</strong> bar at the bottom of the screen to adjust width, margins, and font while watching the preview live!
+        </p>
+
+        <div class="letter-preview-toolbar">
+          <div class="btn-row" style="margin:0;">
+            <label class="file-label">
+              Upload Letterhead Image
+              <input type="file" id="letterheadFileInput" accept="image/png,image/jpeg,image/webp" onchange="uploadLetterheadImage(this)" />
+            </label>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="removeLetterheadBtn" style="display:none;" onclick="removeLetterheadImage()">
+              Remove Custom Letterhead
+            </button>
+          </div>
+          <span id="letterheadStatusText" class="hint" style="margin:0;">Using default built-in letterhead (upload your image anytime).</span>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="letterPreviewCanvas" width="1240" height="1754"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Saved Letters History</h2>
+        <div id="lettersHistoryList">
+          <div class="empty-state">No saved letters yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: HOME PROFILE & STYLE ==================== -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="card">
+        <h2>Orphanage Home Profile (Used on Letterheads &amp; Letters)</h2>
+        <div class="grid-2">
+          <div>
+            <label for="profHomeName">Orphanage / Home Name</label>
+            <input type="text" id="profHomeName" />
+          </div>
+          <div>
+            <label for="profKidsCount">Number of Children</label>
+            <input type="text" id="profKidsCount" placeholder="e.g., 230+" />
+          </div>
+          <div>
+            <label for="profFounderName">Founder / Uncle's Full Name</label>
+            <input type="text" id="profFounderName" />
+          </div>
+          <div>
+            <label for="profFounderTitle">Founder's Title</label>
+            <input type="text" id="profFounderTitle" placeholder="e.g., Founder &amp; Director" />
+          </div>
+          <div>
+            <label for="profPhone">Home Phone</label>
+            <input type="text" id="profPhone" />
+          </div>
+          <div>
+            <label for="profEmail">Home Email</label>
+            <input type="email" id="profEmail" />
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label for="profAddress">Home Address</label>
+          <input type="text" id="profAddress" />
+        </div>
+        <div style="margin-top:12px;">
+          <label for="profMission">Short Mission / About the Home</label>
+          <textarea id="profMission" rows="2"></textarea>
+        </div>
+        <div style="margin-top:12px;">
+          <label for="profSignOff">Preferred Letter Sign-Off</label>
+          <input type="text" id="profSignOff" placeholder="e.g., With heartfelt gratitude," />
+        </div>
+
+        <h3 style="margin-top:20px;">Local AI &amp; Voice Settings</h3>
+        <div class="grid-3">
+          <div>
+            <label for="profOllamaUrl">Ollama URL</label>
+            <input type="text" id="profOllamaUrl" value="http://localhost:11434" />
+          </div>
+          <div>
+            <label for="profOllamaModel">Ollama Model (Recommended for 8GB RAM: <code>qwen2.5:3b</code>)</label>
+            <input type="text" id="profOllamaModel" list="ollamaModelList" placeholder="qwen2.5:3b" />
+            <datalist id="ollamaModelList"></datalist>
+          </div>
+          <div>
+            <label for="profWhisperModel">Voice Recognition Model</label>
+            <select id="profWhisperModel">
+              <option value="tiny">tiny (Fastest, lowest RAM)</option>
+              <option value="base">base (Recommended balance)</option>
+              <option value="small">small (Best accuracy for Pidgin, slower)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-success" onclick="saveProfile()">Save Settings</button>
+          <button type="button" class="btn btn-outline" onclick="refreshStatus()">Re-check Ollama Connection</button>
+        </div>
+
+        <h3 style="margin-top:22px;">Private Access PIN (Recommended When Using Phone Tunnel)</h3>
+        <p class="hint" id="pinStatusHint">No PIN set yet. Set a 4–8 digit PIN so only you and your uncle can open the app from outside.</p>
+        <div class="grid-2">
+          <div>
+            <label for="newPinInput">New PIN (4–8 digits or short code)</label>
+            <input type="password" id="newPinInput" inputmode="numeric" placeholder="e.g., 2026" />
+          </div>
+          <div style="display:flex; align-items:flex-end; gap:8px;">
+            <button type="button" class="btn btn-primary" onclick="updateAccessPin(false)">Set / Change PIN</button>
+            <button type="button" class="btn btn-danger-outline" id="removePinBtn" style="display:none;" onclick="updateAccessPin(true)">Remove PIN</button>
+          </div>
+        </div>
+
+        <h3 style="margin-top:22px;">100% Offline Backup &amp; Restore</h3>
+        <p class="hint">
+          Downloads one <code>.zip</code> file containing your entire database (donations, letters, style samples, profile) plus your official letterhead image directly to your Downloads folder — <strong>0 internet data used</strong>. Copy it to a flash drive or phone for safekeeping! (A copy is also saved locally in <code>data/backups/</code>.)
+        </p>
+        <div class="btn-row">
+          <a class="btn btn-primary" style="text-decoration:none;" href="/api/backup/download">
+            Download Full Backup (.zip)
+          </a>
+          <label class="file-label" style="background:#fff; color:var(--primary); border:1px solid #cbd5e1;">
+            Restore from Backup (.zip)
+            <input type="file" id="restoreBackupInput" accept=".zip,application/zip" onchange="restoreBackupZip(this)" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Teach the AI Your Uncle's Writing Style (Sample Letters)</h2>
+        <p class="hint">
+          Paste 2–5 past appreciation letters, request letters, or newsletters your uncle liked. The AI reads these as examples every time it drafts a new letter!
+        </p>
+
+        <div class="grid-2">
+          <div>
+            <label for="sampleType">Letter Type</label>
+            <select id="sampleType">
+              <option value="appreciation">Appreciation Letter</option>
+              <option value="request">Request / Support Letter</option>
+              <option value="newsletter">Newsletter / Update</option>
+            </select>
+          </div>
+          <div>
+            <label for="sampleTitle">Short Title</label>
+            <input type="text" id="sampleTitle" placeholder="e.g., Christmas Thank-You 2025" />
+          </div>
+        </div>
+        <div style="margin-top:10px;">
+          <label for="sampleContent">Paste Sample Letter Text</label>
+          <textarea id="sampleContent" rows="5" placeholder="Paste an old letter here so the AI can match the tone and warmth..."></textarea>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" onclick="addSampleLetter()">Save Style Sample</button>
+        </div>
+
+        <div id="samplesList" style="margin-top:16px;">
+          <div class="empty-state">No style samples saved yet.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Collapsible Bottom Tweak Drawer (Visible on Tab 3: Letter Writer) -->
+  <div id="letterTweakDrawer" class="tweak-drawer">
+    <div class="tweak-drawer-bar">
+      <button type="button" class="tweak-drawer-toggle" id="tweakDrawerToggleBtn" onclick="toggleTweakDrawer()">
+        &#9650; Tweak Letterhead Layout &amp; Width
+      </button>
+      <div class="btn-row" style="margin:0;">
+        <button type="button" class="btn btn-success btn-sm" onclick="saveLetterheadLayout()">Save Layout</button>
+        <button type="button" class="btn btn-accent btn-sm" onclick="downloadLetterImage('png')">Download PNG</button>
+      </div>
+    </div>
+
+    <div class="tweak-drawer-body">
+      <div class="tweak-grid">
+        <div>
+          <div class="slider-row">
+            <label><span>Text Box Width</span><span id="valWidth">92%</span></label>
+            <input type="range" id="cfgWidth" min="40" max="98" value="92" oninput="onLetterheadControlChange()" />
+          </div>
+          <div class="check-row" style="margin-bottom:8px;">
+            <label><input type="checkbox" id="cfgCenterBox" checked onchange="onLetterheadControlChange()" /> Center text box horizontally</label>
+          </div>
+          <div class="slider-row" id="leftOffsetRow">
+            <label><span>Left Position (when not centered)</span><span id="valLeft">4%</span></label>
+            <input type="range" id="cfgLeft" min="1" max="50" value="4" oninput="onLetterheadControlChange()" />
+          </div>
+        </div>
+
+        <div>
+          <div class="slider-row">
+            <label><span>Top Margin (below logo)</span><span id="valTop">22%</span></label>
+            <input type="range" id="cfgTop" min="2" max="55" value="22" oninput="onLetterheadControlChange()" />
+          </div>
+          <div class="slider-row">
+            <label><span>Bottom Margin (above signature)</span><span id="valBottom">26%</span></label>
+            <input type="range" id="cfgBottom" min="2" max="50" value="26" oninput="onLetterheadControlChange()" />
+          </div>
+          <div class="slider-row">
+            <label><span>Font Size</span><span id="valFontSize">27px</span></label>
+            <input type="range" id="cfgFontSize" min="14" max="56" value="27" oninput="onLetterheadControlChange()" />
+          </div>
+          <div class="slider-row">
+            <label><span>Line Spacing</span><span id="valLineHeight">1.45</span></label>
+            <input type="range" id="cfgLineHeight" min="1.1" max="2.0" step="0.05" value="1.45" oninput="onLetterheadControlChange()" />
+          </div>
+        </div>
+
+        <div>
+          <div class="grid-2" style="margin-bottom:10px;">
+            <div>
+              <label for="cfgFontFamily">Font</label>
+              <select id="cfgFontFamily" onchange="onLetterheadControlChange()">
+                <option value="'Times New Roman', Times, serif" selected>Times New Roman (Official)</option>
+                <option value="Georgia, 'Times New Roman', serif">Classic Serif</option>
+                <option value="'Segoe UI', Arial, sans-serif">Clean Sans</option>
+              </select>
+            </div>
+            <div>
+              <label for="cfgTextColor">Text Color</label>
+              <select id="cfgTextColor" onchange="onLetterheadControlChange()">
+                <option value="#000000" selected>Pure Black (Official)</option>
+                <option value="#1f2937">Dark Charcoal</option>
+                <option value="#1e3a5f">Deep Navy</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="check-row">
+            <label><input type="checkbox" id="cfgAutoFit" checked onchange="onLetterheadControlChange()" /> Auto-shrink text so it never overlaps signature</label>
+            <label><input type="checkbox" id="cfgShowDate" checked onchange="onLetterheadControlChange()" /> Include today's date</label>
+            <label><input type="checkbox" id="cfgShowRecipient" checked onchange="onLetterheadControlChange()" /> Include recipient name/org</label>
+            <label><input type="checkbox" id="cfgShowSubject" checked onchange="onLetterheadControlChange()" /> Include bold subject line</label>
+            <label><input type="checkbox" id="cfgShowTypedSig" onchange="onLetterheadControlChange()" /> Add typed signature (uncheck if on image)</label>
+            <label><input type="checkbox" id="cfgShowGuide" checked onchange="renderLetterImagePreview()" /> Show dashed box guide (preview only)</label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>
