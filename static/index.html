@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <!-- Optional PIN Lock Overlay -->
@@ -49,7 +49,8 @@
     <button class="tab-btn active" data-tab="log" onclick="switchTab('log')">1. Log Donation</button>
     <button class="tab-btn" data-tab="records" onclick="switchTab('records')">2. Records &amp; Reports</button>
     <button class="tab-btn" data-tab="letters" onclick="switchTab('letters')">3. Letter Writer</button>
-    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">4. Home Profile &amp; Style</button>
+    <button class="tab-btn" data-tab="newsletter" onclick="switchTab('newsletter')">4. Newsletter Studio</button>
+    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">5. Home Profile &amp; Style</button>
   </nav>
 
   <!-- Sticky Horizontal Loading Progress Bar -->
@@ -269,7 +270,7 @@
         <div class="type-pills" id="letterTypePills">
           <button type="button" class="type-pill active" data-type="appreciation" onclick="selectLetterType('appreciation')">Appreciation Letter</button>
           <button type="button" class="type-pill" data-type="request" onclick="selectLetterType('request')">Request / Support Letter</button>
-          <button type="button" class="type-pill" data-type="newsletter" onclick="selectLetterType('newsletter')">Newsletter / Update</button>
+          <button type="button" class="type-pill" data-type="newsletter" onclick="switchTab('newsletter')">Newsletter Studio &rarr;</button>
         </div>
 
         <div class="grid-3" style="margin-bottom:12px;">
@@ -372,7 +373,134 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 4: HOME PROFILE & STYLE ==================== -->
+    <!-- ==================== TAB 4: NEWSLETTER STUDIO ==================== -->
+    <section id="tab-newsletter" class="tab-panel">
+      <div class="card">
+        <h2>1. Draft Official Newsletter from Voice Note or Brief Points</h2>
+        <p class="hint">
+          Automatically formats your home's official details, logo, edition header, story sections, and photos into a polished newsletter ready for WhatsApp, PDF, or Word.
+        </p>
+
+        <div class="grid-3" style="margin-bottom:12px;">
+          <div>
+            <label for="nlIssueLabel">Edition / Issue &amp; Date</label>
+            <input type="text" id="nlIssueLabel" placeholder="e.g., December 2026 Edition" oninput="renderNewsletterPreview()" />
+          </div>
+          <div>
+            <label for="nlTopic">Newsletter Topic / Main Headline</label>
+            <input type="text" id="nlTopic" placeholder="e.g., Joy, Gratitude &amp; Year-End Blessings" oninput="renderNewsletterPreview()" />
+          </div>
+          <div>
+            <label for="nlTheme">Design Color Theme</label>
+            <select id="nlTheme" onchange="renderNewsletterPreview()">
+              <option value="vhh_royal">VHH Royal Heritage (Purple &amp; Green)</option>
+              <option value="teal_warm">Classic Deep Teal &amp; Gold</option>
+              <option value="crimson_heritage">Official Crimson &amp; Forest</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="voice-box">
+          <div class="voice-actions">
+            <label class="file-label">
+              Upload Voice Note
+              <input type="file" id="nlAudioFile" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.webm" onchange="handleNewsletterAudioUpload(this)" />
+            </label>
+            <button type="button" class="btn btn-outline" id="nlRecordBtn" onclick="toggleRecording('newsletter')">
+              Record Mic
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="pullRecentDonationsToNewsletter()">
+              + Pull Recent Donations
+            </button>
+            <span id="nlAudioStatus" class="hint" style="margin:0;"></span>
+          </div>
+        </div>
+
+        <label for="nlPromptNotes">Founder's Brief Notes / Highlights to Cover</label>
+        <textarea id="nlPromptNotes" rows="3" placeholder="Example: Share how our 230+ children finished school exams well, thank recent visitors who brought rice, storybooks, and clothes, and mention our Christmas celebration and school fees needs for January."></textarea>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-accent" id="draftNewsletterBtn" onclick="draftNewsletter()">
+            Draft Newsletter with AI
+          </button>
+          <button type="button" class="btn btn-outline" onclick="resetNewsletterEditor()">
+            Start Blank
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2. Brand Logo, Photos &amp; Story Sections</h2>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div>
+            <label for="nlSubtitle">Subtitle / Short Summary</label>
+            <input type="text" id="nlSubtitle" placeholder="e.g., Celebrating God's faithfulness and the joy of our 230+ children" oninput="renderNewsletterPreview()" />
+          </div>
+          <div>
+            <label>Official Home Logo (Saved Once for All Newsletters)</label>
+            <div class="btn-row" style="margin-top:4px;">
+              <label class="file-label" style="padding:7px 12px; font-size:0.84rem;">
+                Upload Home Logo
+                <input type="file" id="nlLogoInput" accept="image/png,image/jpeg,image/webp" onchange="uploadHomeLogo(this)" />
+              </label>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="removeLogoBtn" style="display:none;" onclick="removeHomeLogo()">Remove Logo</button>
+              <span id="logoStatusHint" class="hint" style="margin:0;">No logo uploaded yet</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <h3 style="margin:0;">Newsletter Photos (1st = Hero Banner, 2nd–4th = Photo Gallery)</h3>
+            <label class="file-label" style="padding:7px 13px; font-size:0.84rem;">
+              + Add Photos (Up to 4)
+              <input type="file" id="nlPhotosInput" accept="image/png,image/jpeg,image/webp" multiple onchange="addNewsletterPhotos(this)" />
+            </label>
+          </div>
+          <div id="nlPhotosContainer" class="nl-photo-grid"></div>
+        </div>
+
+        <div style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h3 style="margin:0;">Story Sections</h3>
+            <button type="button" class="btn btn-outline btn-sm" onclick="addNewsletterSection()">+ Add Section</button>
+          </div>
+          <div id="nlSectionsContainer"></div>
+        </div>
+
+        <div>
+          <label for="nlClosingNote">Closing Blessing / Call to Action</label>
+          <textarea id="nlClosingNote" rows="2" placeholder="e.g., May God Almighty continue to bless you abundantly for standing with our children. We warmly welcome your visits and partnership!" oninput="renderNewsletterPreview()"></textarea>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3. Live Newsletter Preview &amp; Export</h2>
+        <p class="hint">Updates automatically as you edit headings, text, theme, or photos. Export cleanly for WhatsApp, email, or printing!</p>
+
+        <div class="btn-row" style="margin-top:0; margin-bottom:14px;">
+          <button type="button" class="btn btn-success" onclick="saveNewsletterHistory()">Save Edition</button>
+          <button type="button" class="btn btn-primary" onclick="downloadNewsletterImage('png')">WhatsApp Image (.png)</button>
+          <button type="button" class="btn btn-accent" onclick="downloadNewsletterPdf()">Official PDF (.pdf)</button>
+          <button type="button" class="btn btn-outline" onclick="downloadNewsletterDocx()">Word (.docx)</button>
+          <button type="button" class="btn btn-outline" onclick="downloadNewsletterImage('jpeg')">Image (.jpg)</button>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="newsletterPreviewCanvas" width="1240" height="1754"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Saved Newsletters History</h2>
+        <div id="newslettersHistoryList">
+          <div class="empty-state">No saved newsletters yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: HOME PROFILE & STYLE ==================== -->
     <section id="tab-settings" class="tab-panel">
       <div class="card">
         <h2>Orphanage Home Profile (Used on Letterheads &amp; Letters)</h2>
@@ -403,6 +531,16 @@
           </div>
         </div>
 
+        <div class="grid-2" style="margin-top:12px;">
+          <div>
+            <label for="profWebsite">Home Website (Shown on Newsletter Header)</label>
+            <input type="text" id="profWebsite" placeholder="e.g., www.vineheritagehome.org" />
+          </div>
+          <div>
+            <label for="profMotto">Home Motto / Slogan</label>
+            <input type="text" id="profMotto" placeholder="e.g., Saving God's Heritage for a Greater Nigeria." />
+          </div>
+        </div>
         <div style="margin-top:12px;">
           <label for="profAddress">Home Address</label>
           <input type="text" id="profAddress" />
@@ -634,6 +772,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

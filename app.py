@@ -38,6 +38,14 @@ def _find_letterhead_path() -> Optional[Path]:
             return p
     return None
 
+
+def _find_logo_path() -> Optional[Path]:
+    for ext in ALLOWED_IMAGE_EXTS:
+        p = DATA_DIR / f"logo{ext}"
+        if p.exists():
+            return p
+    return None
+
 app = FastAPI(title="Home Helper — Orphanage AI Assistant")
 
 db.init_db()
@@ -203,8 +211,45 @@ async def api_status():
         "profile": _safe_profile(profile),
         "ollama": ollama_info,
         "has_letterhead": _find_letterhead_path() is not None,
+        "has_logo": _find_logo_path() is not None,
         "cloud_backup": cloud_backup.get_safe_cloud_config(),
     }
+
+
+@app.get("/api/logo")
+def api_get_logo():
+    path = _find_logo_path()
+    if not path:
+        raise HTTPException(status_code=404, detail="No logo uploaded yet.")
+    return FileResponse(str(path), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/logo")
+async def api_upload_logo(image: UploadFile = File(...)):
+    suffix = Path(image.filename or "logo.png").suffix.lower()
+    if suffix not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Please upload a PNG, JPG, or WEBP logo.")
+    content = await image.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded logo is empty.")
+    for ext in ALLOWED_IMAGE_EXTS:
+        old = DATA_DIR / f"logo{ext}"
+        if old.exists():
+            old.unlink()
+    target = DATA_DIR / f"logo{suffix}"
+    target.write_bytes(content)
+    return {"ok": True, "filename": target.name}
+
+
+@app.delete("/api/logo")
+def api_delete_logo():
+    removed = False
+    for ext in ALLOWED_IMAGE_EXTS:
+        old = DATA_DIR / f"logo{ext}"
+        if old.exists():
+            old.unlink()
+            removed = True
+    return {"deleted": removed}
 
 
 @app.get("/api/letterhead")
@@ -263,6 +308,9 @@ def _build_backup_zip_bytes() -> tuple[bytes, str]:
             lh = _find_letterhead_path()
             if lh and lh.exists():
                 zf.write(lh, arcname=lh.name)
+            lg = _find_logo_path()
+            if lg and lg.exists():
+                zf.write(lg, arcname=lg.name)
 
         zip_bytes = buf.getvalue()
         backups_dir = DATA_DIR / "backups"
@@ -324,7 +372,12 @@ def _restore_from_zip_bytes(raw: bytes) -> Dict[str, Any]:
                             old.unlink()
                     (DATA_DIR / f"letterhead{p.suffix.lower()}").write_bytes(zf.read(name))
                     restored_letterhead = True
-                    break
+                elif p.stem == "logo" and p.suffix.lower() in ALLOWED_IMAGE_EXTS:
+                    for ext in ALLOWED_IMAGE_EXTS:
+                        old = DATA_DIR / f"logo{ext}"
+                        if old.exists():
+                            old.unlink()
+                    (DATA_DIR / f"logo{p.suffix.lower()}").write_bytes(zf.read(name))
 
             return {"ok": True, "restored_letterhead": restored_letterhead}
         finally:
@@ -725,6 +778,74 @@ def api_export_saved_letter_docx(letter_id: int):
         stream,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{safe_type}_{letter_id}.docx"'},
+    )
+
+
+# --- Newsletter Studio Endpoints ---
+
+class NewsletterDraftIn(BaseModel):
+    prompt_notes: str
+    topic_hint: str = ""
+    issue_label: str = ""
+
+
+class NewsletterSaveIn(BaseModel):
+    issue_label: str = ""
+    topic: str = ""
+    subtitle: str = ""
+    theme: str = "vhh_royal"
+    sections_json: str = "[]"
+    closing_note: str = ""
+    prompt_notes: str = ""
+
+
+@app.post("/api/newsletters/draft")
+async def api_draft_newsletter(req: NewsletterDraftIn):
+    if not req.prompt_notes.strip():
+        raise HTTPException(status_code=400, detail="Please speak or type a few notes for the newsletter first.")
+    profile = db.get_profile()
+    samples = db.list_letter_samples(letter_type="newsletter")
+    if not samples:
+        samples = db.list_letter_samples()
+    try:
+        return await llm.draft_structured_newsletter(
+            prompt_notes=req.prompt_notes.strip(),
+            topic_hint=req.topic_hint.strip(),
+            issue_label=req.issue_label.strip(),
+            profile=profile,
+            samples=samples,
+        )
+    except llm.OllamaError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.get("/api/newsletters")
+def api_list_newsletters():
+    return {"newsletters": db.list_newsletters()}
+
+
+@app.post("/api/newsletters")
+def api_save_newsletter(req: NewsletterSaveIn):
+    return db.save_newsletter(req.model_dump())
+
+
+@app.delete("/api/newsletters/{newsletter_id}")
+def api_delete_newsletter(newsletter_id: int):
+    if not db.delete_newsletter(newsletter_id):
+        raise HTTPException(status_code=404, detail="Newsletter not found.")
+    return {"deleted": True}
+
+
+@app.post("/api/newsletters/export-docx")
+def api_export_newsletter_docx(payload: Dict[str, Any]):
+    profile = db.get_profile()
+    logo_path = _find_logo_path()
+    stream = exporter.export_newsletter_docx(payload, profile, logo_path=logo_path)
+    stamp = datetime.now().strftime("%Y%m%d")
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="vhh_newsletter_{stamp}.docx"'},
     )
 
 

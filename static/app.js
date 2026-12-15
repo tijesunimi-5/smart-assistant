@@ -17,6 +17,9 @@ let EDITING_DONATION_ID = null;
 let EDITING_THANK_YOU_SENT = false;
 let CURRENT_PROFILE = {};
 let LETTERHEAD_IMG = null;
+let HOME_LOGO_IMG = null;
+let NL_PHOTOS = []; // [{dataUrl, img, caption}]
+let NL_SECTIONS = []; // [{heading, body}]
 let MEDIA_RECORDER = null;
 let AUDIO_CHUNKS = [];
 let ACTIVE_RECORD_TARGET = null;
@@ -145,6 +148,11 @@ function switchTab(name) {
     loadLettersHistory();
     renderLetterImagePreview();
   }
+  if (name === "newsletter") {
+    initNewsletterDefaultsIfEmpty();
+    loadNewslettersHistory();
+    renderNewsletterPreview();
+  }
   if (name === "settings") {
     refreshStatus();
     loadSamples();
@@ -190,6 +198,13 @@ async function refreshStatus() {
       LETTERHEAD_IMG = null;
       updateLetterheadStatusUI(false);
       renderLetterImagePreview();
+    }
+    if (data.has_logo) {
+      loadHomeLogoFromServer();
+    } else {
+      HOME_LOGO_IMG = null;
+      updateLogoStatusUI(false);
+      renderNewsletterPreview();
     }
 
     document.getElementById("headerHomeName").textContent = profile.home_name || "Home Helper";
@@ -253,12 +268,20 @@ function populateCategoryFilter() {
 // --- Voice Upload & Mic Recording ---
 
 async function uploadAndTranscribe(file, target) {
-  const statusEl = document.getElementById(
-    target === "donation" ? "donationAudioStatus" : "letterAudioStatus"
-  );
-  const textEl = document.getElementById(
-    target === "donation" ? "donationTranscript" : "letterPromptNotes"
-  );
+  const statusId =
+    target === "donation"
+      ? "donationAudioStatus"
+      : target === "newsletter"
+      ? "nlAudioStatus"
+      : "letterAudioStatus";
+  const textId =
+    target === "donation"
+      ? "donationTranscript"
+      : target === "newsletter"
+      ? "nlPromptNotes"
+      : "letterPromptNotes";
+  const statusEl = document.getElementById(statusId);
+  const textEl = document.getElementById(textId);
   statusEl.textContent = "Transcribing voice note offline...";
   startProgress("Transcribing voice note with offline Whisper...", 12);
 
@@ -296,13 +319,28 @@ function handleLetterAudioUpload(input) {
   }
 }
 
+function handleNewsletterAudioUpload(input) {
+  if (input.files && input.files[0]) {
+    uploadAndTranscribe(input.files[0], "newsletter");
+    input.value = "";
+  }
+}
+
 async function toggleRecording(target) {
-  const btn = document.getElementById(
-    target === "donation" ? "donationRecordBtn" : "letterRecordBtn"
-  );
-  const statusEl = document.getElementById(
-    target === "donation" ? "donationAudioStatus" : "letterAudioStatus"
-  );
+  const btnId =
+    target === "donation"
+      ? "donationRecordBtn"
+      : target === "newsletter"
+      ? "nlRecordBtn"
+      : "letterRecordBtn";
+  const statusId =
+    target === "donation"
+      ? "donationAudioStatus"
+      : target === "newsletter"
+      ? "nlAudioStatus"
+      : "letterAudioStatus";
+  const btn = document.getElementById(btnId);
+  const statusEl = document.getElementById(statusId);
 
   if (MEDIA_RECORDER && MEDIA_RECORDER.state === "recording") {
     MEDIA_RECORDER.stop();
@@ -1657,6 +1695,8 @@ function fillProfileForm(p) {
   document.getElementById("profFounderTitle").value = p.founder_title || "";
   document.getElementById("profPhone").value = p.phone || "";
   document.getElementById("profEmail").value = p.email || "";
+  document.getElementById("profWebsite").value = p.website || "";
+  document.getElementById("profMotto").value = p.motto || "";
   document.getElementById("profAddress").value = p.address || "";
   document.getElementById("profMission").value = p.mission || "";
   document.getElementById("profSignOff").value = p.sign_off || "";
@@ -1780,6 +1820,8 @@ async function saveProfile() {
     founder_title: document.getElementById("profFounderTitle").value,
     phone: document.getElementById("profPhone").value,
     email: document.getElementById("profEmail").value,
+    website: document.getElementById("profWebsite").value,
+    motto: document.getElementById("profMotto").value,
     address: document.getElementById("profAddress").value,
     mission: document.getElementById("profMission").value,
     sign_off: document.getElementById("profSignOff").value,
@@ -2019,6 +2061,998 @@ async function restoreFromNeon(snapshotId) {
   } finally {
     btn.disabled = false;
   }
+}
+
+// --- Boot & Auto-Reconnect for Phone PWA ---
+// --- Tab 4: Newsletter Studio (VHH Branded Layout, Photos, PNG / Multi-Page A4 PDF / DOCX) ---
+
+const NL_THEMES = {
+  vhh_royal: {
+    primary: "#3b1e7a",
+    primaryDark: "#271257",
+    accent: "#166534",
+    stripe2: "#b91c1c",
+    gold: "#fde68a",
+    softBg: "#f5f3ff",
+    border: "#ddd6fe",
+  },
+  teal_warm: {
+    primary: "#1e4e5f",
+    primaryDark: "#143642",
+    accent: "#d97706",
+    stripe2: "#0f766e",
+    gold: "#fef3c7",
+    softBg: "#f0f7f8",
+    border: "#cbd5e1",
+  },
+  crimson_heritage: {
+    primary: "#8b1e1e",
+    primaryDark: "#631212",
+    accent: "#166534",
+    stripe2: "#1e3a8a",
+    gold: "#fde68a",
+    softBg: "#fef2f2",
+    border: "#fecaca",
+  },
+};
+
+function defaultEditionLabel() {
+  const months = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  const d = new Date();
+  return `${months[d.getMonth()]} ${d.getFullYear()} Edition`;
+}
+
+function initNewsletterDefaultsIfEmpty() {
+  const issueEl = document.getElementById("nlIssueLabel");
+  if (issueEl && !issueEl.value.trim()) {
+    issueEl.value = defaultEditionLabel();
+  }
+  if (NL_SECTIONS.length === 0) {
+    NL_SECTIONS = [
+      {
+        heading: "A Warm Greeting From Our Home",
+        body: "Dear Friends and Partners,\n\nWe warmly greet you on behalf of the Management, Staff, and over 230 children in our care. Thank you for walking alongside us with love, prayers, and generous support.",
+      },
+      {
+        heading: "Highlights & Joy Among the Children",
+        body: "Use the AI Draft button above (or edit directly here) to share stories about school milestones, joyful visits, and recent blessings at the home.",
+      },
+    ];
+    renderNewsletterSectionsEditor();
+  }
+  renderNewsletterPhotosEditor();
+}
+
+function resetNewsletterEditor() {
+  document.getElementById("nlIssueLabel").value = defaultEditionLabel();
+  document.getElementById("nlTopic").value = "";
+  document.getElementById("nlSubtitle").value = "";
+  document.getElementById("nlPromptNotes").value = "";
+  document.getElementById("nlClosingNote").value = "";
+  NL_PHOTOS = [];
+  NL_SECTIONS = [{ heading: "Home Update", body: "" }];
+  renderNewsletterPhotosEditor();
+  renderNewsletterSectionsEditor();
+  renderNewsletterPreview();
+}
+
+function updateLogoStatusUI(hasLogo) {
+  const hint = document.getElementById("logoStatusHint");
+  const rmBtn = document.getElementById("removeLogoBtn");
+  if (!hint || !rmBtn) return;
+  if (hasLogo) {
+    hint.textContent = "Official logo loaded!";
+    rmBtn.style.display = "inline-flex";
+  } else {
+    hint.textContent = "No logo uploaded yet";
+    rmBtn.style.display = "none";
+  }
+}
+
+function loadHomeLogoFromServer() {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    HOME_LOGO_IMG = img;
+    updateLogoStatusUI(true);
+    renderNewsletterPreview();
+  };
+  img.onerror = () => {
+    HOME_LOGO_IMG = null;
+    updateLogoStatusUI(false);
+    renderNewsletterPreview();
+  };
+  img.src = `/api/logo?t=${Date.now()}`;
+}
+
+async function uploadHomeLogo(input) {
+  if (!input.files || !input.files[0]) return;
+  const fd = new FormData();
+  fd.append("image", input.files[0]);
+  try {
+    const res = await fetch("/api/logo", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Logo upload failed");
+    showToast("Home logo saved for all newsletters!", "success");
+    loadHomeLogoFromServer();
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    input.value = "";
+  }
+}
+
+async function removeHomeLogo() {
+  if (!confirm("Remove the saved home logo?")) return;
+  await fetch("/api/logo", { method: "DELETE" });
+  HOME_LOGO_IMG = null;
+  updateLogoStatusUI(false);
+  renderNewsletterPreview();
+}
+
+async function pullRecentDonationsToNewsletter() {
+  try {
+    const res = await fetch("/api/donations");
+    const data = await res.json();
+    const recent = (data.donations || []).slice(0, 8);
+    if (recent.length === 0) {
+      showToast("No saved donations found yet.", "info");
+      return;
+    }
+    const lines = recent.map((d) => {
+      const items = (d.items || []).map((i) => `${fmtQty(i.quantity)} ${i.unit} of ${i.item_name}`).join(", ");
+      const who = d.donor_org ? `${d.donor_name} (${d.donor_org})` : d.donor_name;
+      return `- ${who} donated ${items || d.notes || "generous support"} (${d.received_date})`;
+    });
+    const box = document.getElementById("nlPromptNotes");
+    const prev = box.value.trim();
+    const block = "Recent generous donations to appreciate:\n" + lines.join("\n");
+    box.value = prev ? `${prev}\n\n${block}` : block;
+    showToast(`Added ${recent.length} recent donations into your newsletter notes!`, "success");
+  } catch (err) {
+    showToast("Could not load donations: " + err.message, "error");
+  }
+}
+
+function _compressImageFileToDataUrl(file, maxDim = 1280) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth;
+        let h = img.naturalHeight;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = c.toDataURL("image/jpeg", 0.9);
+        const cleanImg = new Image();
+        cleanImg.onload = () => resolve({ dataUrl, img: cleanImg, caption: "" });
+        cleanImg.src = dataUrl;
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addNewsletterPhotos(input) {
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+
+  const remaining = Math.max(0, 4 - NL_PHOTOS.length);
+  if (remaining === 0) {
+    showToast("Maximum of 4 photos per newsletter reached. Remove one to add another.", "error");
+    return;
+  }
+  const chosen = files.slice(0, remaining);
+  for (const f of chosen) {
+    try {
+      const item = await _compressImageFileToDataUrl(f, 1280);
+      NL_PHOTOS.push(item);
+    } catch (e) {
+      console.error("Image load error:", e);
+    }
+  }
+  renderNewsletterPhotosEditor();
+  renderNewsletterPreview();
+  showToast(`Added ${chosen.length} photo(s) to newsletter!`, "success");
+}
+
+function removeNewsletterPhoto(idx) {
+  NL_PHOTOS.splice(idx, 1);
+  renderNewsletterPhotosEditor();
+  renderNewsletterPreview();
+}
+
+function updateNewsletterPhotoCaption(idx, val) {
+  if (NL_PHOTOS[idx]) {
+    NL_PHOTOS[idx].caption = val;
+    renderNewsletterPreview();
+  }
+}
+
+function renderNewsletterPhotosEditor() {
+  const wrap = document.getElementById("nlPhotosContainer");
+  if (!wrap) return;
+  if (NL_PHOTOS.length === 0) {
+    wrap.innerHTML = '<div class="hint" style="grid-column:1/-1; margin:4px 0;">No photos added yet — upload 1 to 4 photos (e.g., children smiling, visitors, events) to make your newsletter shine!</div>';
+    return;
+  }
+  wrap.innerHTML = NL_PHOTOS.map(
+    (p, idx) => `
+    <div class="nl-photo-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span class="badge">${idx === 0 ? "Hero Banner Photo" : "Gallery Photo #" + idx}</span>
+        <button type="button" class="btn btn-danger-outline btn-sm" onclick="removeNewsletterPhoto(${idx})">Remove</button>
+      </div>
+      <img src="${p.dataUrl}" alt="Newsletter photo ${idx + 1}" />
+      <input type="text" placeholder="Optional photo caption..." value="${escapeHtml(p.caption)}" oninput="updateNewsletterPhotoCaption(${idx}, this.value)" />
+    </div>
+  `
+  ).join("");
+}
+
+function addNewsletterSection(sec = { heading: "", body: "" }) {
+  NL_SECTIONS.push({ heading: sec.heading || "", body: sec.body || "" });
+  renderNewsletterSectionsEditor();
+  renderNewsletterPreview();
+}
+
+function removeNewsletterSection(idx) {
+  NL_SECTIONS.splice(idx, 1);
+  renderNewsletterSectionsEditor();
+  renderNewsletterPreview();
+}
+
+function updateNewsletterSectionField(idx, field, val) {
+  if (NL_SECTIONS[idx]) {
+    NL_SECTIONS[idx][field] = val;
+    renderNewsletterPreview();
+  }
+}
+
+function renderNewsletterSectionsEditor() {
+  const wrap = document.getElementById("nlSectionsContainer");
+  if (!wrap) return;
+  if (NL_SECTIONS.length === 0) {
+    wrap.innerHTML = '<div class="empty-state">No sections yet. Click "+ Add Section" or "Draft Newsletter with AI".</div>';
+    return;
+  }
+  wrap.innerHTML = NL_SECTIONS.map(
+    (s, idx) => `
+    <div class="nl-section-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <strong style="color:var(--primary);">Section #${idx + 1}</strong>
+        <button type="button" class="btn btn-danger-outline btn-sm" onclick="removeNewsletterSection(${idx})">Remove</button>
+      </div>
+      <label>Section Heading</label>
+      <input type="text" placeholder="e.g., Highlights &amp; Gratitude" value="${escapeHtml(s.heading)}" oninput="updateNewsletterSectionField(${idx}, 'heading', this.value)" style="margin-bottom:8px;" />
+      <label>Section Body</label>
+      <textarea rows="4" placeholder="Write section paragraphs here..." oninput="updateNewsletterSectionField(${idx}, 'body', this.value)">${escapeHtml(s.body)}</textarea>
+    </div>
+  `
+  ).join("");
+}
+
+async function draftNewsletter() {
+  const prompt_notes = (document.getElementById("nlPromptNotes")?.value || "").trim();
+  if (!prompt_notes) {
+    showToast("Please record/upload a voice note or type a few highlights first.", "error");
+    return;
+  }
+  const btn = document.getElementById("draftNewsletterBtn");
+  btn.disabled = true;
+  btn.textContent = "Drafting Newsletter with AI...";
+  startProgress("Writing structured official newsletter with Ollama...", 26);
+
+  try {
+    const res = await fetch("/api/newsletters/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt_notes,
+        topic_hint: (document.getElementById("nlTopic")?.value || "").trim(),
+        issue_label: (document.getElementById("nlIssueLabel")?.value || "").trim(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Newsletter drafting failed");
+
+    document.getElementById("nlTopic").value = data.topic || "";
+    document.getElementById("nlSubtitle").value = data.subtitle || "";
+    document.getElementById("nlClosingNote").value = data.closing_note || "";
+    NL_SECTIONS = (data.sections || []).map((s) => ({
+      heading: s.heading || "Update",
+      body: s.body || "",
+    }));
+    renderNewsletterSectionsEditor();
+    renderNewsletterPreview();
+    finishProgress("Newsletter draft ready!");
+    showToast("Newsletter drafted! Add photos if desired and export to PNG, PDF, or Word.", "success");
+  } catch (err) {
+    finishProgress("", true);
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Draft Newsletter with AI";
+  }
+}
+
+function _drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function _drawImageCover(ctx, img, x, y, w, h, radius = 14) {
+  ctx.save();
+  _drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const boxRatio = w / h;
+  let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+  if (imgRatio > boxRatio) {
+    sw = img.naturalHeight * boxRatio;
+    sx = (img.naturalWidth - sw) / 2;
+  } else {
+    sh = img.naturalWidth / boxRatio;
+    sy = (img.naturalHeight - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  ctx.restore();
+}
+
+function _measureNewsletterContent(ctx, width, padX, theme) {
+  const contentW = width - padX * 2;
+  const homeName = (CURRENT_PROFILE.home_name || "Our Children's Home").toUpperCase();
+  const motto = (CURRENT_PROFILE.motto || "").trim();
+  const contactLines = [];
+  if (CURRENT_PROFILE.address) contactLines.push(CURRENT_PROFILE.address);
+  const line2 = [CURRENT_PROFILE.phone, CURRENT_PROFILE.email, CURRENT_PROFILE.website].filter(Boolean).join("  •  ");
+  if (line2) contactLines.push(line2);
+
+  const topic = (document.getElementById("nlTopic")?.value || "").trim() || `${CURRENT_PROFILE.home_name || "Home"} Newsletter`;
+  const subtitle = (document.getElementById("nlSubtitle")?.value || "").trim();
+  const closing = (document.getElementById("nlClosingNote")?.value || "").trim();
+
+  // Compute exact dynamic height via two-pass measurement
+  const hasLogo = Boolean(HOME_LOGO_IMG && HOME_LOGO_IMG.naturalWidth > 0);
+  const headerH = hasLogo ? 275 : 230;
+  let y = headerH + 16; // includes dual heritage stripes
+
+  // Contact strip
+  const contactWrapped = [];
+  ctx.font = "21px 'Segoe UI', Arial, sans-serif";
+  contactLines.forEach((ln) => {
+    _wrapRichTokens(ctx, _parseInlineBoldWords(ln, false), contentW, 21, "'Segoe UI', Arial, sans-serif").forEach((l) =>
+      contactWrapped.push(l)
+    );
+  });
+  const contactH = contactWrapped.length ? contactWrapped.length * 30 + 26 : 14;
+  y += contactH;
+
+  // Topic & subtitle
+  const topicLines = _wrapRichTokens(
+    ctx,
+    _parseInlineBoldWords(topic.toUpperCase(), true),
+    contentW - 20,
+    42,
+    "Georgia, 'Times New Roman', serif"
+  );
+  y += 22 + topicLines.length * 52;
+
+  const subLines = subtitle
+    ? _wrapRichTokens(ctx, _parseInlineBoldWords(subtitle, false), contentW - 60, 26, "Georgia, 'Times New Roman', serif")
+    : [];
+  if (subLines.length) y += 10 + subLines.length * 36;
+  y += 26;
+
+  // Hero photo
+  const heroPhoto = NL_PHOTOS[0] || null;
+  const heroH = 440;
+  if (heroPhoto) {
+    y += heroH + (heroPhoto.caption ? 48 : 26);
+  }
+
+  // Story sections + mid-newsletter gallery
+  const galleryPhotos = NL_PHOTOS.slice(1);
+  let galleryInserted = false;
+  const sectionLayouts = [];
+
+  NL_SECTIONS.forEach((sec, idx) => {
+    const hLines = sec.heading
+      ? _wrapRichTokens(ctx, _parseInlineBoldWords(sec.heading, true), contentW - 24, 31, "Georgia, 'Times New Roman', serif")
+      : [];
+    const paraLayouts = [];
+    const paras = (sec.body || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+    paras.forEach((p) => {
+      const lines = _wrapRichTokens(ctx, _parseInlineBoldWords(p, false), contentW, 25, "'Times New Roman', Times, serif");
+      paraLayouts.push(lines);
+    });
+    let secH = 12;
+    if (hLines.length) secH += hLines.length * 40 + 14;
+    paraLayouts.forEach((lines) => {
+      secH += lines.length * 37 + 16;
+    });
+    secH += 16;
+    y += secH;
+
+    let showGalleryAfter = false;
+    if (galleryPhotos.length > 0 && !galleryInserted && (idx === 1 || idx === NL_SECTIONS.length - 1)) {
+      galleryInserted = true;
+      showGalleryAfter = true;
+      const gRows = Math.ceil(galleryPhotos.length / 2);
+      y += gRows * 330 + 24;
+    }
+    sectionLayouts.push({ hLines, paraLayouts, showGalleryAfter });
+  });
+
+  // Closing box
+  const closingLines = closing
+    ? _wrapRichTokens(ctx, _parseInlineBoldWords(closing, false), contentW - 70, 25, "Georgia, 'Times New Roman', serif")
+    : [];
+  const closingH = closingLines.length ? closingLines.length * 36 + 110 : 0;
+  if (closingH) y += closingH + 26;
+
+  // Official bottom footer
+  const footerH = 110;
+  y += footerH;
+
+  return {
+    totalHeight: Math.max(1754, Math.ceil(y)),
+    headerH,
+    hasLogo,
+    homeName,
+    motto,
+    contactWrapped,
+    contactH,
+    topicLines,
+    subLines,
+    heroPhoto,
+    heroH,
+    galleryPhotos,
+    sectionLayouts,
+    closingLines,
+    closingH,
+    footerH,
+  };
+}
+
+function renderNewsletterToCanvas(canvas) {
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const themeKey = document.getElementById("nlTheme")?.value || "vhh_royal";
+  const theme = NL_THEMES[themeKey] || NL_THEMES.vhh_royal;
+  const issueLabel = (document.getElementById("nlIssueLabel")?.value || defaultEditionLabel()).trim();
+
+  const width = 1240;
+  const padX = 74;
+  const contentW = width - padX * 2;
+
+  const m = _measureNewsletterContent(ctx, width, padX, theme);
+  canvas.width = width;
+  canvas.height = m.totalHeight;
+
+  // White paper background
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, m.totalHeight);
+
+  // --- Official Header Banner ---
+  const grad = ctx.createLinearGradient(0, 0, width, m.headerH);
+  grad.addColorStop(0, theme.primaryDark);
+  grad.addColorStop(1, theme.primary);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, m.headerH);
+
+  let hy = 30;
+  if (m.hasLogo) {
+    const logoSize = 96;
+    const lx = (width - logoSize) / 2;
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    _drawRoundedRect(ctx, lx - 6, hy - 4, logoSize + 12, logoSize + 12, 18);
+    ctx.fill();
+    ctx.restore();
+    _drawImageCover(ctx, HOME_LOGO_IMG, lx, hy + 2, logoSize, logoSize, 12);
+    hy += logoSize + 28;
+  } else {
+    hy += 38;
+  }
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 44px Georgia, 'Times New Roman', serif";
+  ctx.fillText(m.homeName, width / 2, hy + 24);
+  hy += 40;
+
+  if (m.motto) {
+    ctx.fillStyle = "#e5e7eb";
+    ctx.font = "italic 23px Georgia, 'Times New Roman', serif";
+    ctx.fillText(m.motto, width / 2, hy + 20);
+    hy += 34;
+  }
+
+  // Edition Pill
+  const pillText = `OFFICIAL NEWSLETTER  •  ${issueLabel.toUpperCase()}`;
+  ctx.font = "bold 20px 'Segoe UI', Arial, sans-serif";
+  const pillW = Math.min(contentW, ctx.measureText(pillText).width + 44);
+  ctx.fillStyle = "rgba(255,255,255,0.16)";
+  _drawRoundedRect(ctx, (width - pillW) / 2, hy + 6, pillW, 38, 19);
+  ctx.fill();
+  ctx.fillStyle = theme.gold;
+  ctx.fillText(pillText, width / 2, hy + 32);
+
+  // Dual Official Accent Stripes (like VHH red/green header bar)
+  ctx.fillStyle = theme.stripe2;
+  ctx.fillRect(0, m.headerH, width, 7);
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect(0, m.headerH + 9, width, 7);
+
+  let y = m.headerH + 16;
+
+  // --- Contact Strip ---
+  if (m.contactWrapped.length) {
+    ctx.fillStyle = theme.softBg;
+    ctx.fillRect(0, y, width, m.contactH);
+    ctx.fillStyle = "#374151";
+    ctx.textAlign = "center";
+    ctx.font = "21px 'Segoe UI', Arial, sans-serif";
+    let cy = y + 32;
+    m.contactWrapped.forEach((lineObj) => {
+      const txt = lineObj.tokens.map((t) => t.word).join(" ");
+      ctx.fillText(txt, width / 2, cy);
+      cy += 30;
+    });
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, y + m.contactH);
+    ctx.lineTo(width, y + m.contactH);
+    ctx.stroke();
+  }
+  y += m.contactH;
+
+  // --- Main Topic / Headline ---
+  y += 28;
+  ctx.textAlign = "center";
+  ctx.fillStyle = theme.primary;
+  m.topicLines.forEach((lineObj) => {
+    ctx.font = "bold 42px Georgia, 'Times New Roman', serif";
+    const txt = lineObj.tokens.map((t) => t.word).join(" ");
+    ctx.fillText(txt, width / 2, y + 36);
+    y += 52;
+  });
+
+  if (m.subLines.length) {
+    y += 6;
+    ctx.fillStyle = "#4b5563";
+    m.subLines.forEach((lineObj) => {
+      ctx.font = "italic 26px Georgia, 'Times New Roman', serif";
+      const txt = lineObj.tokens.map((t) => t.word).join(" ");
+      ctx.fillText(txt, width / 2, y + 24);
+      y += 36;
+    });
+  }
+
+  // Subtle decorative divider under headline
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect((width - 140) / 2, y + 8, 140, 5);
+  y += 28;
+
+  // --- Hero Banner Photo ---
+  if (m.heroPhoto) {
+    _drawImageCover(ctx, m.heroPhoto.img, padX, y, contentW, m.heroH, 16);
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 2;
+    _drawRoundedRect(ctx, padX, y, contentW, m.heroH, 16);
+    ctx.stroke();
+    y += m.heroH;
+    if (m.heroPhoto.caption) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#4b5563";
+      ctx.font = "italic 21px Georgia, 'Times New Roman', serif";
+      ctx.fillText(m.heroPhoto.caption, width / 2, y + 30);
+      y += 48;
+    } else {
+      y += 26;
+    }
+  }
+
+  // --- Helper to draw inline rich tokens left-aligned ---
+  const drawRichLineLeft = (lineObj, x, baselineY, fontSize, fontFamily, color) => {
+    ctx.textAlign = "left";
+    ctx.fillStyle = color;
+    let cx = x;
+    lineObj.tokens.forEach((tok, idx) => {
+      ctx.font = `${tok.bold ? "bold " : ""}${fontSize}px ${fontFamily}`;
+      const piece = (idx > 0 ? " " : "") + tok.word;
+      ctx.fillText(piece, cx, baselineY);
+      cx += ctx.measureText(piece).width;
+    });
+  };
+
+  // --- Story Sections & Embedded Photo Gallery ---
+  m.sectionLayouts.forEach((secL) => {
+    y += 12;
+    if (secL.hLines.length) {
+      const barTop = y + 4;
+      const barH = secL.hLines.length * 40 - 6;
+      ctx.fillStyle = theme.accent;
+      ctx.fillRect(padX, barTop, 7, barH);
+      secL.hLines.forEach((lineObj) => {
+        drawRichLineLeft(lineObj, padX + 22, y + 32, 31, "Georgia, 'Times New Roman', serif", theme.primary);
+        y += 40;
+      });
+      y += 14;
+    }
+
+    secL.paraLayouts.forEach((lines) => {
+      lines.forEach((lineObj) => {
+        drawRichLineLeft(lineObj, padX, y + 26, 25, "'Times New Roman', Times, serif", "#111827");
+        y += 37;
+      });
+      y += 16;
+    });
+    y += 16;
+
+    // Embedded 2-column Photo Gallery
+    if (secL.showGalleryAfter && m.galleryPhotos.length > 0) {
+      const gap = 24;
+      const cardW = m.galleryPhotos.length === 1 ? contentW : (contentW - gap) / 2;
+      const photoH = 265;
+      for (let i = 0; i < m.galleryPhotos.length; i += 2) {
+        const pair = m.galleryPhotos.slice(i, i + 2);
+        pair.forEach((gp, j) => {
+          const px = pair.length === 1 ? padX : padX + j * (cardW + gap);
+          const pw = pair.length === 1 ? contentW : cardW;
+          _drawImageCover(ctx, gp.img, px, y, pw, photoH, 14);
+          ctx.strokeStyle = theme.border;
+          ctx.lineWidth = 2;
+          _drawRoundedRect(ctx, px, y, pw, photoH, 14);
+          ctx.stroke();
+          if (gp.caption) {
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#4b5563";
+            ctx.font = "italic 19px Georgia, 'Times New Roman', serif";
+            ctx.fillText(gp.caption.slice(0, 62), px + pw / 2, y + photoH + 28);
+          }
+        });
+        y += 330;
+      }
+      y += 24;
+    }
+  });
+
+  // --- Closing Blessing / Call-To-Action Box ---
+  if (m.closingH > 0) {
+    ctx.fillStyle = theme.softBg;
+    _drawRoundedRect(ctx, padX, y, contentW, m.closingH, 16);
+    ctx.fill();
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 2;
+    _drawRoundedRect(ctx, padX, y, contentW, m.closingH, 16);
+    ctx.stroke();
+
+    let cy = y + 46;
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#1f2937";
+    m.closingLines.forEach((lineObj) => {
+      ctx.font = "italic 25px Georgia, 'Times New Roman', serif";
+      const txt = lineObj.tokens.map((t) => t.word).join(" ");
+      ctx.fillText(txt, width / 2, cy);
+      cy += 36;
+    });
+
+    if (CURRENT_PROFILE.founder_name) {
+      const sig = `— ${CURRENT_PROFILE.founder_name}` + (CURRENT_PROFILE.founder_title ? `, ${CURRENT_PROFILE.founder_title}` : "");
+      ctx.fillStyle = theme.primary;
+      ctx.font = "bold 23px Georgia, 'Times New Roman', serif";
+      ctx.fillText(sig, width / 2, cy + 16);
+    }
+    y += m.closingH + 26;
+  }
+
+  // --- Official Bottom Footer ---
+  const footY = m.totalHeight - m.footerH;
+  ctx.fillStyle = theme.stripe2;
+  ctx.fillRect(0, footY, width, 5);
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect(0, footY + 7, width, 5);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = theme.primary;
+  ctx.font = "italic bold 25px Georgia, 'Times New Roman', serif";
+  ctx.fillText(m.motto || m.homeName, width / 2, footY + 54);
+
+  const footSub = [CURRENT_PROFILE.website, CURRENT_PROFILE.phone].filter(Boolean).join("  •  ");
+  if (footSub) {
+    ctx.fillStyle = "#4b5563";
+    ctx.font = "20px 'Segoe UI', Arial, sans-serif";
+    ctx.fillText(footSub, width / 2, footY + 86);
+  }
+}
+
+function renderNewsletterPreview() {
+  const canvas = document.getElementById("newsletterPreviewCanvas");
+  if (!canvas) return;
+  renderNewsletterToCanvas(canvas);
+}
+
+function _buildMultiPageA4PdfFromCanvas(sourceCanvas) {
+  // Slices tall newsletter canvases cleanly across crisp A4 pages (or 1 page if compact)
+  const pageW = 595.28;
+  const pageH = 841.89;
+  const margin = 16;
+  const usableW = pageW - margin * 2;
+  const usableH = pageH - margin * 2;
+
+  const srcW = sourceCanvas.width;
+  const srcH = sourceCanvas.height;
+  const pxPerPageH = Math.round(srcW * (usableH / usableW));
+
+  const pageImages = [];
+  if (srcH <= pxPerPageH * 1.08) {
+    // Fits nicely on a single A4 page
+    const dataUrl = sourceCanvas.toDataURL("image/jpeg", 0.93);
+    const bin = atob(dataUrl.split(",")[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    pageImages.push({ bytes, w: srcW, h: srcH });
+  } else {
+    // Multi-page crisp A4 slices
+    let offsetY = 0;
+    while (offsetY < srcH) {
+      const sliceH = Math.min(pxPerPageH, srcH - offsetY);
+      const sliceCanvas = document.createElement("canvas");
+      sliceCanvas.width = srcW;
+      sliceCanvas.height = sliceH;
+      const sctx = sliceCanvas.getContext("2d");
+      sctx.fillStyle = "#ffffff";
+      sctx.fillRect(0, 0, srcW, sliceH);
+      sctx.drawImage(sourceCanvas, 0, offsetY, srcW, sliceH, 0, 0, srcW, sliceH);
+      const dataUrl = sliceCanvas.toDataURL("image/jpeg", 0.93);
+      const bin = atob(dataUrl.split(",")[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      pageImages.push({ bytes, w: srcW, h: sliceH });
+      offsetY += sliceH;
+    }
+  }
+
+  const enc = new TextEncoder();
+  const parts = [];
+  const offsets = [0];
+  let bytePos = 0;
+  const pushStr = (s) => {
+    const b = enc.encode(s);
+    parts.push(b);
+    bytePos += b.length;
+  };
+  const pushBytes = (b) => {
+    parts.push(b);
+    bytePos += b.length;
+  };
+
+  pushStr("%PDF-1.4\n%\xFF\xFF\xFF\xFF\n");
+
+  // Obj 1: Catalog, Obj 2: Pages
+  // For each page i (0..N-1): Page = 3 + 3*i, Image = 4 + 3*i, Content = 5 + 3*i
+  const kidsRefs = pageImages.map((_, i) => `${3 + i * 3} 0 R`).join(" ");
+
+  offsets.push(bytePos);
+  pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+  offsets.push(bytePos);
+  pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pageImages.length} >>\nendobj\n`);
+
+  pageImages.forEach((pi, i) => {
+    const pageObj = 3 + i * 3;
+    const imgObj = 4 + i * 3;
+    const contentObj = 5 + i * 3;
+    const scale = Math.min(usableW / pi.w, usableH / pi.h);
+    const drawW = (pi.w * scale).toFixed(2);
+    const drawH = (pi.h * scale).toFixed(2);
+    const dx = ((pageW - pi.w * scale) / 2).toFixed(2);
+    const dy = (pageH - margin - pi.h * scale).toFixed(2); // top-aligned on each A4 page
+
+    offsets.push(bytePos);
+    pushStr(
+      `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] ` +
+        `/Resources << /XObject << /Im0 ${imgObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
+    );
+
+    offsets.push(bytePos);
+    pushStr(
+      `${imgObj} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${pi.w} /Height ${pi.h} ` +
+        `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pi.bytes.length} >>\nstream\n`
+    );
+    pushBytes(pi.bytes);
+    pushStr("\nendstream\nendobj\n");
+
+    const stream = `q\n${drawW} 0 0 ${drawH} ${dx} ${dy} cm\n/Im0 Do\nQ\n`;
+    offsets.push(bytePos);
+    pushStr(`${contentObj} 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}endstream\nendobj\n`);
+  });
+
+  const xrefPos = bytePos;
+  pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+  for (let i = 1; i < offsets.length; i++) {
+    pushStr(String(offsets[i]).padStart(10, "0") + " 00000 n \n");
+  }
+  pushStr(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+function downloadNewsletterImage(format = "png") {
+  const offscreen = document.createElement("canvas");
+  renderNewsletterToCanvas(offscreen);
+  const mime = format === "jpeg" ? "image/jpeg" : "image/png";
+  const ext = format === "jpeg" ? "jpg" : "png";
+  offscreen.toBlob(
+    (blob) => {
+      if (!blob) return showToast("Could not export newsletter image.", "error");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `newsletter_${todayISO()}.${ext}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded WhatsApp newsletter image (.${ext})!`, "success");
+    },
+    mime,
+    0.93
+  );
+}
+
+function downloadNewsletterPdf() {
+  const offscreen = document.createElement("canvas");
+  renderNewsletterToCanvas(offscreen);
+  const blob = _buildMultiPageA4PdfFromCanvas(offscreen);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `newsletter_${todayISO()}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("Downloaded official A4 newsletter PDF (.pdf)!", "success");
+}
+
+async function downloadNewsletterDocx() {
+  startProgress("Building formatted Word (.docx) newsletter with photos...", 6);
+  try {
+    const payload = {
+      issue_label: (document.getElementById("nlIssueLabel")?.value || "").trim(),
+      topic: (document.getElementById("nlTopic")?.value || "").trim(),
+      subtitle: (document.getElementById("nlSubtitle")?.value || "").trim(),
+      theme: document.getElementById("nlTheme")?.value || "vhh_royal",
+      sections: NL_SECTIONS,
+      images: NL_PHOTOS.map((p) => ({ dataUrl: p.dataUrl, caption: p.caption })),
+      closing_note: (document.getElementById("nlClosingNote")?.value || "").trim(),
+    };
+    const res = await fetch("/api/newsletters/export-docx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Word export failed");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `newsletter_${todayISO()}.docx`;
+    a.click();
+    URL.revokeObjectURL(url);
+    finishProgress("Word newsletter ready!");
+    showToast("Downloaded editable Word newsletter (.docx)!", "success");
+  } catch (err) {
+    finishProgress("", true);
+    showToast(err.message, "error");
+  }
+}
+
+async function saveNewsletterHistory() {
+  try {
+    const payload = {
+      issue_label: (document.getElementById("nlIssueLabel")?.value || "").trim(),
+      topic: (document.getElementById("nlTopic")?.value || "").trim(),
+      subtitle: (document.getElementById("nlSubtitle")?.value || "").trim(),
+      theme: document.getElementById("nlTheme")?.value || "vhh_royal",
+      sections_json: JSON.stringify(NL_SECTIONS),
+      closing_note: (document.getElementById("nlClosingNote")?.value || "").trim(),
+      prompt_notes: (document.getElementById("nlPromptNotes")?.value || "").trim(),
+    };
+    const res = await fetch("/api/newsletters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Failed to save newsletter");
+    showToast("Newsletter edition saved to history!", "success");
+    loadNewslettersHistory();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function loadNewslettersHistory() {
+  const list = document.getElementById("newslettersHistoryList");
+  if (!list) return;
+  try {
+    const res = await fetch("/api/newsletters");
+    const data = await res.json();
+    const items = data.newsletters || [];
+    if (items.length === 0) {
+      list.innerHTML = '<div class="empty-state">No saved newsletter editions yet.</div>';
+      return;
+    }
+    list.innerHTML = items
+      .map(
+        (n) => `
+      <div class="record-card">
+        <div class="record-header">
+          <div>
+            <div class="record-title">${escapeHtml(n.topic || "(Untitled Newsletter)")}</div>
+            <div class="record-meta">
+              <span class="badge">${escapeHtml(n.issue_label || "Edition")}</span>
+              ${escapeHtml((n.created_at || "").replace("T", " "))}
+            </div>
+          </div>
+          <div class="btn-row" style="margin:0;">
+            <button type="button" class="btn btn-outline btn-sm" onclick='openSavedNewsletter(${JSON.stringify(n).replace(/'/g, "&#39;")})'>Open</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteSavedNewsletter(${n.id})">Delete</button>
+          </div>
+        </div>
+      </div>
+    `
+      )
+      .join("");
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function openSavedNewsletter(n) {
+  document.getElementById("nlIssueLabel").value = n.issue_label || defaultEditionLabel();
+  document.getElementById("nlTopic").value = n.topic || "";
+  document.getElementById("nlSubtitle").value = n.subtitle || "";
+  document.getElementById("nlTheme").value = n.theme || "vhh_royal";
+  document.getElementById("nlClosingNote").value = n.closing_note || "";
+  document.getElementById("nlPromptNotes").value = n.prompt_notes || "";
+  try {
+    NL_SECTIONS = JSON.parse(n.sections_json || "[]");
+  } catch {
+    NL_SECTIONS = [];
+  }
+  renderNewsletterSectionsEditor();
+  renderNewsletterPreview();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  showToast("Loaded newsletter edition into editor.", "info");
+}
+
+async function deleteSavedNewsletter(id) {
+  if (!confirm("Delete this saved newsletter edition?")) return;
+  await fetch(`/api/newsletters/${id}`, { method: "DELETE" });
+  loadNewslettersHistory();
 }
 
 // --- Boot & Auto-Reconnect for Phone PWA ---

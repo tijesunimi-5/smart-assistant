@@ -57,6 +57,8 @@ def init_db():
                 whisper_model TEXT NOT NULL DEFAULT 'base',
                 letterhead_config TEXT NOT NULL DEFAULT '',
                 access_pin TEXT NOT NULL DEFAULT '',
+                website TEXT NOT NULL DEFAULT '',
+                motto TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT ''
             );
 
@@ -104,6 +106,18 @@ def init_db():
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (donation_id) REFERENCES donations(id) ON DELETE SET NULL
             );
+
+            CREATE TABLE IF NOT EXISTS newsletters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                issue_label TEXT NOT NULL DEFAULT '',
+                topic TEXT NOT NULL DEFAULT '',
+                subtitle TEXT NOT NULL DEFAULT '',
+                theme TEXT NOT NULL DEFAULT 'vhh_royal',
+                sections_json TEXT NOT NULL DEFAULT '[]',
+                closing_note TEXT NOT NULL DEFAULT '',
+                prompt_notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             """
         )
         # Ensure singleton profile exists
@@ -119,6 +133,10 @@ def init_db():
             conn.execute("ALTER TABLE orphanage_profile ADD COLUMN letterhead_config TEXT NOT NULL DEFAULT ''")
         if "access_pin" not in cols:
             conn.execute("ALTER TABLE orphanage_profile ADD COLUMN access_pin TEXT NOT NULL DEFAULT ''")
+        if "website" not in cols:
+            conn.execute("ALTER TABLE orphanage_profile ADD COLUMN website TEXT NOT NULL DEFAULT ''")
+        if "motto" not in cols:
+            conn.execute("ALTER TABLE orphanage_profile ADD COLUMN motto TEXT NOT NULL DEFAULT ''")
 
 
 def get_profile() -> Dict[str, Any]:
@@ -143,6 +161,8 @@ def update_profile(data: Dict[str, Any]) -> Dict[str, Any]:
         "whisper_model",
         "letterhead_config",
         "access_pin",
+        "website",
+        "motto",
     }
     updates = {k: str(v).strip() for k, v in data.items() if k in allowed and v is not None}
     if not updates:
@@ -474,4 +494,48 @@ def update_generated_letter(letter_id: int, payload: Dict[str, Any]) -> Optional
 def delete_generated_letter(letter_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM generated_letters WHERE id = ?", (letter_id,))
+        return cur.rowcount > 0
+
+
+# --- Newsletters History ---
+
+def list_newsletters() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM newsletters ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_newsletter(newsletter_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM newsletters WHERE id = ?", (newsletter_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def save_newsletter(payload: Dict[str, Any]) -> Dict[str, Any]:
+    now = datetime.now().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO newsletters (
+                issue_label, topic, subtitle, theme, sections_json, closing_note, prompt_notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                (payload.get("issue_label") or "").strip(),
+                (payload.get("topic") or "").strip(),
+                (payload.get("subtitle") or "").strip(),
+                (payload.get("theme") or "vhh_royal").strip(),
+                (payload.get("sections_json") or "[]").strip(),
+                (payload.get("closing_note") or "").strip(),
+                (payload.get("prompt_notes") or "").strip(),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM newsletters WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+
+
+def delete_newsletter(newsletter_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM newsletters WHERE id = ?", (newsletter_id,))
         return cur.rowcount > 0

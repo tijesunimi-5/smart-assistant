@@ -365,3 +365,88 @@ async def generate_narrative_report(
         json_mode=False,
         temperature=0.3,
     )
+
+
+async def draft_structured_newsletter(
+    prompt_notes: str,
+    topic_hint: str,
+    issue_label: str,
+    profile: Dict[str, Any],
+    samples: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Drafts a magazine-style structured orphanage newsletter with clear sections."""
+    home_name = profile.get("home_name") or "Our Children's Home"
+    founder_name = profile.get("founder_name") or "The Founder"
+    founder_title = profile.get("founder_title") or "Head of Operations"
+    kids_count = profile.get("kids_count") or "230+"
+    mission = profile.get("mission") or ""
+
+    style_block = ""
+    if samples:
+        chosen = samples[:2]
+        snippets = "\n\n".join(f"--- Sample: {s['title']} ---\n{s['content'][:1000]}" for s in chosen)
+        style_block = f"\n\nMATCH THE WARM, DIGNIFIED VOICE OF THESE PAST SAMPLES:\n{snippets}"
+
+    system_prompt = (
+        f"You are the official newsletter editor for {home_name}, a children's home caring for {kids_count} children.\n"
+        f"Leadership: {founder_name} ({founder_title}).\n"
+        f"Mission: {mission}\n"
+        "Your job is to turn brief spoken or typed notes (which may be short, casual, or partly in Nigerian Pidgin) "
+        "into a warm, uplifting, well-organized official newsletter ready for supporters, churches, and partners.\n"
+        "Strict rules:\n"
+        "- NEVER invent fake donor names, fake numbers, or fake events that were not mentioned in the notes.\n"
+        "- Create 3 to 4 crisp, readable sections (each 60–110 words) with clear engaging headings "
+        "(e.g. 'A Warm Greeting From Our Home', 'Highlights & Joy Among the Children', 'Heartfelt Gratitude to Our Partners', 'Standing With Us / Upcoming Needs').\n"
+        "- Keep language heartfelt, dignified, and joyful.\n"
+        "- Return ONLY valid JSON matching this exact schema:\n"
+        "{\n"
+        '  "topic": "Compelling Newsletter Headline / Topic",\n'
+        '  "subtitle": "Short warm 1-sentence subtitle or edition summary",\n'
+        '  "sections": [\n'
+        '    {"heading": "Section Heading", "body": "1-2 clean paragraphs separated by a blank line"}\n'
+        "  ],\n"
+        '  "closing_note": "Short heartfelt blessing and invitation to visit or partner with the home"\n'
+        "}"
+        + style_block
+    )
+
+    user_prompt = (
+        f"Edition / Issue: {issue_label or 'Current Edition'}\n"
+        + (f"Suggested Topic: {topic_hint}\n" if topic_hint else "")
+        + f"Notes / Stories to include:\n\"\"\"\n{prompt_notes}\n\"\"\""
+    )
+
+    raw = await _ollama_chat(
+        ollama_url=profile.get("ollama_url") or "http://localhost:11434",
+        model=profile.get("ollama_model") or "qwen2.5:3b",
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        json_mode=True,
+        temperature=0.55,
+    )
+
+    try:
+        parsed = _extract_json_object(raw)
+        sections = []
+        for s in parsed.get("sections") or []:
+            if isinstance(s, dict):
+                h = str(s.get("heading") or "").strip()
+                b = str(s.get("body") or "").strip()
+                if h or b:
+                    sections.append({"heading": h or "Update", "body": b})
+        if sections:
+            return {
+                "topic": str(parsed.get("topic") or topic_hint or f"{home_name} Newsletter").strip(),
+                "subtitle": str(parsed.get("subtitle") or "").strip(),
+                "sections": sections,
+                "closing_note": str(parsed.get("closing_note") or "").strip(),
+            }
+    except Exception:
+        pass
+
+    return {
+        "topic": topic_hint or f"{home_name} Newsletter",
+        "subtitle": f"Updates from our {kids_count} children",
+        "sections": [{"heading": "Home Update", "body": raw.strip()}],
+        "closing_note": f"May God Almighty continue to bless you abundantly for standing with {home_name}.",
+    }
