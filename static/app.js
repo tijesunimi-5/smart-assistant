@@ -888,10 +888,16 @@ async function startThankYouLetter(donationId) {
   showToast("Donation linked! Add a short note or click Draft Letter with AI.", "info");
 }
 
-async function draftLetter() {
+async function draftLetter(freshVariation = false) {
   const prompt_notes = document.getElementById("letterPromptNotes").value.trim();
   const donationVal = document.getElementById("letterDonationSelect").value;
   const donation_id = donationVal ? Number(donationVal) : null;
+  const writing_style = freshVariation
+    ? "auto"
+    : document.getElementById("letterWritingStyle")?.value || "auto";
+  const previous_draft = freshVariation
+    ? (document.getElementById("draftBody")?.value || "").trim()
+    : "";
 
   if (!prompt_notes && !donation_id) {
     showToast("Please record/type a few words or link a donation first.", "error");
@@ -899,9 +905,16 @@ async function draftLetter() {
   }
 
   const btn = document.getElementById("draftLetterBtn");
+  const freshBtn = document.getElementById("freshLetterBtn");
   btn.disabled = true;
-  btn.textContent = "Writing Draft with AI...";
-  startProgress("Drafting official letter with your local Ollama AI...", 24);
+  if (freshBtn) freshBtn.disabled = true;
+  btn.textContent = freshVariation ? "Creating Fresh Style..." : "Writing Draft with AI...";
+  startProgress(
+    freshVariation
+      ? "Rewriting in a fresh creative style with your local AI..."
+      : "Drafting official letter with your local Ollama AI...",
+    24
+  );
   try {
     const res = await fetch("/api/letters/draft", {
       method: "POST",
@@ -912,6 +925,8 @@ async function draftLetter() {
         recipient_name: document.getElementById("letterRecipientName").value.trim(),
         recipient_org: document.getElementById("letterRecipientOrg").value.trim(),
         donation_id,
+        writing_style,
+        previous_draft,
       }),
     });
     const data = await res.json();
@@ -919,14 +934,19 @@ async function draftLetter() {
 
     document.getElementById("draftSubject").value = data.subject || "";
     document.getElementById("draftBody").value = data.body || "";
+    const styleHint = document.getElementById("letterStyleUsedHint");
+    if (styleHint && data.style_used) {
+      styleHint.textContent = `Style used: ${data.style_used} (click "Try Fresh Creative Style" for a totally new take!)`;
+    }
     renderLetterImagePreview();
-    finishProgress("Official letter draft ready!");
-    showToast("Draft ready! Review, check the image preview below, and download PNG / PDF / DOCX.", "success");
+    finishProgress(`Draft ready (${data.style_used || "Creative"})!`);
+    showToast(`Draft ready in "${data.style_used || "Creative"}" style!`, "success");
   } catch (err) {
     finishProgress("", true);
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
+    if (freshBtn) freshBtn.disabled = false;
     btn.textContent = "Draft Letter with AI";
   }
 }
@@ -2350,16 +2370,30 @@ function renderNewsletterSectionsEditor() {
   ).join("");
 }
 
-async function draftNewsletter() {
+async function draftNewsletter(freshVariation = false) {
   const prompt_notes = (document.getElementById("nlPromptNotes")?.value || "").trim();
   if (!prompt_notes) {
     showToast("Please record/upload a voice note or type a few highlights first.", "error");
     return;
   }
+  const writing_style = freshVariation
+    ? "auto"
+    : document.getElementById("nlWritingStyle")?.value || "auto";
+  const previous_draft = freshVariation
+    ? NL_SECTIONS.map((s) => `${s.heading}: ${s.body}`).join("\n\n")
+    : "";
+
   const btn = document.getElementById("draftNewsletterBtn");
+  const freshBtn = document.getElementById("freshNewsletterBtn");
   btn.disabled = true;
-  btn.textContent = "Drafting Newsletter with AI...";
-  startProgress("Writing structured official newsletter with Ollama...", 26);
+  if (freshBtn) freshBtn.disabled = true;
+  btn.textContent = freshVariation ? "Creating Fresh Style..." : "Drafting Newsletter with AI...";
+  startProgress(
+    freshVariation
+      ? "Rewriting newsletter in a fresh creative style..."
+      : "Writing structured official newsletter with Ollama...",
+    26
+  );
 
   try {
     const res = await fetch("/api/newsletters/draft", {
@@ -2369,6 +2403,8 @@ async function draftNewsletter() {
         prompt_notes,
         topic_hint: (document.getElementById("nlTopic")?.value || "").trim(),
         issue_label: (document.getElementById("nlIssueLabel")?.value || "").trim(),
+        writing_style,
+        previous_draft,
       }),
     });
     const data = await res.json();
@@ -2381,15 +2417,20 @@ async function draftNewsletter() {
       heading: s.heading || "Update",
       body: s.body || "",
     }));
+    const hint = document.getElementById("nlStyleUsedHint");
+    if (hint && data.style_used) {
+      hint.textContent = `Style used: ${data.style_used} (click "Try Fresh Creative Style" for a different angle!)`;
+    }
     renderNewsletterSectionsEditor();
     renderNewsletterPreview();
-    finishProgress("Newsletter draft ready!");
-    showToast("Newsletter drafted! Add photos if desired and export to PNG, PDF, or Word.", "success");
+    finishProgress(`Newsletter ready (${data.style_used || "Creative"})!`);
+    showToast(`Newsletter drafted in "${data.style_used || "Creative"}" style!`, "success");
   } catch (err) {
     finishProgress("", true);
     showToast(err.message, "error");
   } finally {
     btn.disabled = false;
+    if (freshBtn) freshBtn.disabled = false;
     btn.textContent = "Draft Newsletter with AI";
   }
 }

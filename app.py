@@ -120,6 +120,8 @@ class LetterDraftRequest(BaseModel):
     recipient_name: str = ""
     recipient_org: str = ""
     donation_id: Optional[int] = None
+    writing_style: str = "auto"
+    previous_draft: str = ""
 
 
 class LetterSaveRequest(BaseModel):
@@ -717,10 +719,13 @@ async def api_draft_letter(req: LetterDraftRequest):
             donation=donation,
             recipient_name=recipient_name,
             recipient_org=recipient_org,
+            writing_style=req.writing_style,
+            previous_draft=req.previous_draft,
         )
         return {
             "subject": draft["subject"],
             "body": draft["body"],
+            "style_used": draft.get("style_used", ""),
             "recipient_name": recipient_name,
             "recipient_org": recipient_org,
         }
@@ -787,6 +792,8 @@ class NewsletterDraftIn(BaseModel):
     prompt_notes: str
     topic_hint: str = ""
     issue_label: str = ""
+    writing_style: str = "auto"
+    previous_draft: str = ""
 
 
 class NewsletterSaveIn(BaseModel):
@@ -814,6 +821,8 @@ async def api_draft_newsletter(req: NewsletterDraftIn):
             issue_label=req.issue_label.strip(),
             profile=profile,
             samples=samples,
+            writing_style=req.writing_style,
+            previous_draft=req.previous_draft,
         )
     except llm.OllamaError as exc:
         raise HTTPException(status_code=503, detail=str(exc))

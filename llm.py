@@ -1,4 +1,5 @@
 import json
+import random
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -41,8 +42,19 @@ async def _ollama_chat(
     user_prompt: str,
     json_mode: bool = False,
     temperature: float = 0.2,
+    top_p: float = 0.9,
+    repeat_penalty: float = 1.1,
+    seed: Optional[int] = None,
 ) -> str:
     url = f"{ollama_url.rstrip('/')}/api/chat"
+    opts: Dict[str, Any] = {
+        "temperature": temperature,
+        "top_p": top_p,
+        "repeat_penalty": repeat_penalty,
+        "num_ctx": 4096,
+    }
+    if seed is not None:
+        opts["seed"] = seed
     payload: Dict[str, Any] = {
         "model": model,
         "stream": False,
@@ -50,10 +62,7 @@ async def _ollama_chat(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "options": {
-            "temperature": temperature,
-            "num_ctx": 4096,
-        },
+        "options": opts,
     }
     if json_mode:
         payload["format"] = "json"
@@ -185,32 +194,112 @@ async def extract_donation_from_text(
     }
 
 
+WRITING_STYLES = {
+    "auto": None,
+    "heartfelt_story": {
+        "name": "Warm & Story-Driven",
+        "temp": 0.84,
+        "first_sentence_rule": (
+            "Your VERY FIRST sentence MUST paint a vivid, joyful scene at the home (smiles, laughter, excitement "
+            "among the children) because of the gift. NEVER start with 'I am writing', 'We write', 'Dear', or 'On behalf of'."
+        ),
+        "instruction": (
+            "Write like a warm human storyteller sharing real joy from the home. Show how the gift brightened "
+            "the children's day, filled their hearts, and lifted the spirits of the caregivers."
+        ),
+    },
+    "formal_vip": {
+        "name": "Formal & Dignified (VIP / Official)",
+        "temp": 0.72,
+        "first_sentence_rule": (
+            "Begin with stately, courteous official foundation protocol (for example, opening on behalf of the "
+            "Management, Staff, and Beneficiaries of the home). NEVER start with 'I am writing to'."
+        ),
+        "instruction": (
+            "Write in polished, stately, official Nigerian foundation protocol tone suitable for dignitaries, "
+            "government offices, embassies, or corporate boards. Keep diction elevated, respectful, and crisp."
+        ),
+    },
+    "faith_blessing": {
+        "name": "Faith-Filled & Prayerful",
+        "temp": 0.84,
+        "first_sentence_rule": (
+            "Your VERY FIRST sentence MUST begin with thanksgiving to God for touching the recipient's heart "
+            "to remember our children. NEVER start with 'I am writing', 'Dear', or 'On behalf of'."
+        ),
+        "instruction": (
+            "Write with deep spiritual gratitude, warmth, and heartfelt prayerful blessings. Acknowledge the donor's "
+            "compassion as a reflection of God's love for children in need, and close with a rich blessing."
+        ),
+    },
+    "crisp_modern": {
+        "name": "Short, Crisp & Modern",
+        "temp": 0.85,
+        "first_sentence_rule": (
+            "Start with a punchy, direct, friendly thank-you sentence (e.g., 'What a wonderful surprise it was...' "
+            "or 'Thank you so much for...'). Keep the whole letter to 2–3 short, breezy paragraphs."
+        ),
+        "instruction": (
+            "Write in a fresh, modern, direct, and friendly voice (~100–135 words) with zero stiff clichés or filler. "
+            "Warm, personal, conversational yet respectful — ideal for WhatsApp."
+        ),
+    },
+    "poetic_moving": {
+        "name": "Expressive & Deeply Moving",
+        "temp": 0.86,
+        "first_sentence_rule": (
+            "Your VERY FIRST sentence MUST open with a graceful, touching metaphor about kindness, light, or planting "
+            "seeds of hope in a child's life before naming the gift. NEVER start with 'I am writing', 'Dear', or 'On behalf of'."
+        ),
+        "instruction": (
+            "Write with lyrical, emotionally resonant, memorable prose that truly moves the reader's heart "
+            "and makes them proud to stand with the children."
+        ),
+    },
+}
+
+CREATIVE_OPENING_ANGLES = [
+    "Begin by painting the immediate joy or relief the children felt when the visit/gift arrived.",
+    "Begin with a direct, personal word of thanks straight from the heart before describing the impact.",
+    "Begin with a short reflection on how kindness shapes a child's future, then connect it directly to the recipient.",
+    "Begin warmly by recalling the exact moment or gesture of generosity and what it meant to our large family of children.",
+    "Begin with gratitude for partnership and community — reminding the reader that raising 230+ children takes compassionate hearts like theirs.",
+    "Begin with an uplifting, hopeful tone celebrating the children's growth and thanking the recipient for being part of their story.",
+]
+
+CREATIVE_CLOSING_ANGLES = [
+    "Close with an open invitation to visit the home again and see the children's smiles firsthand.",
+    "Close with a rich, heartfelt prayer for peace, abundance, and joy in the recipient's own home and work.",
+    "Close with a memorable one-line reminder that every child here carries their kindness forward into tomorrow.",
+    "Close simply and warmly, expressing how honored the home feels to call them a cherished friend and partner.",
+]
+
+
+def _pick_style(style_key: str) -> tuple[str, Dict[str, Any]]:
+    key = (style_key or "auto").strip().lower()
+    if key == "auto" or key not in WRITING_STYLES or WRITING_STYLES[key] is None:
+        choices = [k for k in WRITING_STYLES.keys() if k != "auto"]
+        key = random.choice(choices)
+    return key, WRITING_STYLES[key]
+
+
 LETTER_TYPE_GUIDANCE = {
     "appreciation": (
-        "Write a formal, warm, dignified Official Appreciation Letter.\n"
-        "Structure:\n"
-        "- Subject line: SHORT, FORMAL, ALL CAPS (e.g., 'APPRECIATION FOR GENEROUS DONATION OF FOOD ITEMS').\n"
-        "- Salutation line (e.g., 'Dear Mrs. Ade,' or 'Your Excellency,' or 'Dear Pastor John,').\n"
-        "- Paragraph 1: Open with 'On behalf of the Management, Staff, and Beneficiaries of <Home Name>, we wish to express our heartfelt appreciation to **<Recipient>**...' and warmly acknowledge their support.\n"
-        "- Paragraph 2: Mention the EXACT donated items/support and explain the real impact and joy they bring to the children's wellbeing, care, or education.\n"
-        "- Paragraph 3: Offer a sincere blessing (e.g., 'May God Almighty continue to bless **<Recipient>** abundantly for your compassion, generosity, and unwavering support.').\n"
-        "- Closing sentence: A brief warm closing like 'Thank you once again for standing with us.'\n"
-        "- Use **double asterisks** sparingly ONLY around the recipient's name/title or partnering organization name for subtle official emphasis."
+        "Write an authentic, memorable Appreciation Letter.\n"
+        "- Subject line: SHORT, FORMAL, ALL CAPS, creative and specific to what was given (avoid repeating the exact same generic title every time).\n"
+        "- Clearly reference the specific items or kindness donated and the real difference it makes for the children.\n"
+        "- Use **double asterisks** sparingly ONLY around the recipient's name/title or partnering organization name."
     ),
     "request": (
-        "Write a polite, dignified, persuasive Official Request / Support Letter.\n"
-        "Structure:\n"
-        "- Subject line: SHORT, FORMAL, ALL CAPS (e.g., 'REQUEST FOR SUPPORT TOWARDS CHILDREN''S EDUCATION').\n"
-        "- Salutation line.\n"
-        "- Paragraph 1: Greet warmly on behalf of the Management, Staff, and Beneficiaries of the home and briefly introduce our mission caring for the children.\n"
-        "- Paragraph 2: Clearly and respectfully explain the specific need and how their kind support will directly bless the children.\n"
-        "- Paragraph 3: Express sincere gratitude in advance and offer a warm blessing ('May God Almighty continue to bless **<Recipient>** abundantly...').\n"
-        "- Brief closing line inviting them to visit or reach out."
+        "Write a compelling, dignified, heartfelt Support / Request Letter.\n"
+        "- Subject line: SHORT, FORMAL, ALL CAPS, clearly naming the specific cause or need.\n"
+        "- Paint a clear, respectful picture of the children's current need and why partnering now creates lasting impact.\n"
+        "- Invite support graciously without sounding demanding, and thank them warmly for considering the children."
     ),
     "newsletter": (
-        "Write an uplifting, well-structured Orphanage Home Newsletter / Update.\n"
-        "- Subject line: CLEAR, FORMAL, ALL CAPS (e.g., 'QUARTERLY HOME UPDATE & NEWSLETTER').\n"
-        "- Warm greeting ('Dear Friends and Partners,'), followed by 2-4 concise, joyful paragraphs covering life at the home, recent blessings, gratitude to supporters, and upcoming needs, ending with a warm blessing."
+        "Write an uplifting, creative Orphanage Home Newsletter / Update.\n"
+        "- Subject line: CLEAR, ALL CAPS, inviting edition headline.\n"
+        "- 3 to 4 vivid, varied paragraphs covering life at the home, recent blessings, gratitude, and upcoming hopes."
     ),
 }
 
@@ -223,27 +312,27 @@ async def draft_letter(
     donation: Optional[Dict[str, Any]] = None,
     recipient_name: str = "",
     recipient_org: str = "",
+    writing_style: str = "auto",
+    previous_draft: str = "",
 ) -> Dict[str, str]:
     guidance = LETTER_TYPE_GUIDANCE.get(letter_type, LETTER_TYPE_GUIDANCE["appreciation"])
+    chosen_key, style_cfg = _pick_style(writing_style)
+    opening_angle = random.choice(CREATIVE_OPENING_ANGLES)
+    closing_angle = random.choice(CREATIVE_CLOSING_ANGLES)
 
     home_name = profile.get("home_name") or "Our Children's Home"
     founder_name = profile.get("founder_name") or "The Founder"
     founder_title = profile.get("founder_title") or "Founder & Director"
     kids_count = profile.get("kids_count") or "230+"
     mission = profile.get("mission") or ""
-    sign_off = profile.get("sign_off") or "With heartfelt gratitude,"
 
-    # Build style reference block from saved past letters
+    # Only include formal sample letters when formal_vip style is chosen so other styles stay genuinely fresh!
     style_block = ""
-    if samples:
-        chosen = samples[:3]
-        parts = []
-        for idx, s in enumerate(chosen, start=1):
-            snippet = s["content"][:1400]
-            parts.append(f"--- Sample {idx}: {s['title']} ---\n{snippet}")
+    if samples and chosen_key == "formal_vip":
+        chosen = random.sample(samples, min(1, len(samples)))
+        snippet = chosen[0]["content"][:800]
         style_block = (
-            "\n\nMATCH THE VOICE AND TONE OF THESE PAST LETTERS FROM THE FOUNDER:\n"
-            + "\n\n".join(parts)
+            f"\n\nREFERENCE FOR PROTOCOL TONE ONLY (do not copy verbatim):\n{snippet}"
         )
 
     donation_block = ""
@@ -253,7 +342,7 @@ async def draft_letter(
             for i in (donation.get("items") or [])
         )
         donation_block = (
-            "\n\nLINKED DONATION RECORD (use these exact details accurately):\n"
+            "\n\nLINKED DONATION RECORD (use these exact facts accurately):\n"
             f"- Date Received: {donation.get('received_date')}\n"
             f"- Donor: {donation.get('donor_name')}"
             + (f" ({donation.get('donor_org')})" if donation.get("donor_org") else "")
@@ -261,22 +350,35 @@ async def draft_letter(
             + (f"- Visit Notes: {donation.get('notes')}\n" if donation.get("notes") else "")
         )
 
+    avoid_repeat_block = ""
+    if previous_draft.strip():
+        avoid_repeat_block = (
+            "\n\nCRITICAL VARIATION RULE: The user asked for a FRESH creative version! "
+            "Write a COMPLETELY DIFFERENT opening, fresh phrasing, different paragraph flow, and new subject line — "
+            "do NOT reuse sentences from this previous draft:\n"
+            f'"""\n{previous_draft.strip()[:900]}\n"""'
+        )
+
     system_prompt = (
-        f"You are the official correspondence writer for {home_name} (caring for {kids_count} children), "
+        f"You are a creative, articulate correspondence writer for {home_name} (caring for {kids_count} children), "
         f"writing on behalf of {founder_name} ({founder_title}).\n"
-        f"Home mission: {mission}\n"
-        f"Task:\n{guidance}\n"
+        f"Home mission: {mission}\n\n"
+        f"REQUESTED WRITING STYLE ({style_cfg['name']}):\n{style_cfg['instruction']}\n"
+        f"Creative Direction for THIS draft:\n"
+        f"- Opening idea: {opening_angle}\n"
+        f"- Closing idea: {closing_angle}\n\n"
+        f"Document Goal:\n{guidance}\n\n"
         "Strict rules:\n"
-        "- The founder's input may be very brief, tired, or partly in Pidgin English. "
-        "Turn those few words into a crisp, polished, dignified, heartfelt official English letter.\n"
-        "- Do NOT invent fake statistics, fake events, or fake donor gifts that were not mentioned.\n"
-        "- Do NOT include the letterhead, date, recipient postal address, or closing sign-off/signature ('Best regards, ...') — the official letterhead template already prints the header, date, recipient address, and scanned signature automatically!\n"
-        "- Keep the letter concise enough to fit comfortably on ONE single A4 page (3 to 4 crisp paragraphs, ~130–200 words total).\n"
-        "- Do NOT put the subject line inside the body (put it ONLY in the 'subject' JSON key in ALL CAPS).\n"
-        "- Start the 'body' directly with the first paragraph (e.g., 'On behalf of the Management, Staff, and Beneficiaries of ...') — put any salutation like 'Dear Mrs. Ade,' ONLY if appropriate, or keep the opening crisp.\n"
+        "- The founder's input may be brief, casual, or partly in Pidgin English. Turn it into rich, natural, original English.\n"
+        "- FORBIDDEN generic clichés: NEVER write 'I am writing to extend our deepest gratitude' or 'I am writing to express'.\n"
+        "- Do NOT start the body with 'Dear ...,' or bold labels like '**Scene:**' — flow straight into natural letter paragraphs.\n"
+        "- Do NOT invent fake statistics, fake events, or fake donor gifts not mentioned.\n"
+        "- Do NOT include the letterhead, date, recipient postal address, or closing sign-off/signature ('Best regards, ...').\n"
+        "- Keep it concise enough to fit cleanly on ONE A4 page (3–4 paragraphs, ~130–190 words).\n"
         "- Return ONLY valid JSON with two keys:\n"
-        '{"subject": "ALL CAPS SUBJECT LINE", "body": "Letter paragraphs separated by blank lines (no date, no address, no sign-off)"}'
+        '{"subject": "Clear, meaningful uppercase letter subject (5–10 words)", "body": "Natural letter paragraphs separated by blank lines"}'
         + style_block
+        + avoid_repeat_block
     )
 
     recipient_line = ""
@@ -284,6 +386,8 @@ async def draft_letter(
         recipient_line = f"Recipient: {recipient_name}" + (f" ({recipient_org})" if recipient_org else "") + "\n"
 
     user_prompt = (
+        f"STYLE TO USE: {style_cfg['name']}\n"
+        f"FIRST-SENTENCE REQUIREMENT: {style_cfg['first_sentence_rule']}\n"
         f"{recipient_line}"
         f"Founder's brief words / instructions:\n\"\"\"\n{prompt_notes}\n\"\"\""
         + donation_block
@@ -295,22 +399,25 @@ async def draft_letter(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         json_mode=True,
-        temperature=0.55,
+        temperature=style_cfg["temp"],
+        top_p=0.93,
+        repeat_penalty=1.18,
+        seed=random.randint(1, 99999999),
     )
 
     try:
         parsed = _extract_json_object(raw)
-        subject = str(parsed.get("subject") or "").strip()
+        subject = str(parsed.get("subject") or "").strip().upper()
         body = str(parsed.get("body") or "").strip()
         if body:
-            return {"subject": subject, "body": body}
+            return {"subject": subject, "body": body, "style_used": style_cfg["name"]}
     except Exception:
         pass
 
-    # Graceful fallback if model returned plain text
     return {
-        "subject": f"{letter_type.title()} from {home_name}",
+        "subject": f"{letter_type.title()} from {home_name}".upper(),
         "body": raw.strip(),
+        "style_used": style_cfg["name"],
     }
 
 
@@ -373,8 +480,19 @@ async def draft_structured_newsletter(
     issue_label: str,
     profile: Dict[str, Any],
     samples: List[Dict[str, Any]],
+    writing_style: str = "auto",
+    previous_draft: str = "",
 ) -> Dict[str, Any]:
-    """Drafts a magazine-style structured orphanage newsletter with clear sections."""
+    """Drafts a magazine-style structured orphanage newsletter with creative style variety."""
+    _, style_cfg = _pick_style(writing_style)
+    nl_structures = [
+        "Use a warm, magazine-storytelling flow with creative, human section titles (not generic labels).",
+        "Use a joyful celebration & milestone spotlight flow that opens with the children's voices/moments.",
+        "Use a reflective, heartfelt letter-from-the-founder flow mixed with crisp highlight spotlights.",
+        "Use an inspiring vision-and-gratitude flow connecting recent kindness directly to the children's future.",
+    ]
+    chosen_flow = random.choice(nl_structures)
+
     home_name = profile.get("home_name") or "Our Children's Home"
     founder_name = profile.get("founder_name") or "The Founder"
     founder_title = profile.get("founder_title") or "Head of Operations"
@@ -383,34 +501,45 @@ async def draft_structured_newsletter(
 
     style_block = ""
     if samples:
-        chosen = samples[:2]
-        snippets = "\n\n".join(f"--- Sample: {s['title']} ---\n{s['content'][:1000]}" for s in chosen)
-        style_block = f"\n\nMATCH THE WARM, DIGNIFIED VOICE OF THESE PAST SAMPLES:\n{snippets}"
+        chosen = random.sample(samples, min(2, len(samples)))
+        snippets = "\n\n".join(f"--- Sample: {s['title']} ---\n{s['content'][:800]}" for s in chosen)
+        style_block = f"\n\nBACKGROUND TONE EXAMPLES (do NOT copy verbatim; write freshly!):\n{snippets}"
+
+    avoid_repeat = ""
+    if previous_draft.strip():
+        avoid_repeat = (
+            "\n\nVARIATION RULE: Write a brand-new creative edition with fresh section headings and phrasing — "
+            "do NOT repeat this previous draft:\n"
+            f'"""\n{previous_draft.strip()[:900]}\n"""'
+        )
 
     system_prompt = (
-        f"You are the official newsletter editor for {home_name}, a children's home caring for {kids_count} children.\n"
+        f"You are a creative, engaging newsletter editor for {home_name}, a children's home caring for {kids_count} children.\n"
         f"Leadership: {founder_name} ({founder_title}).\n"
-        f"Mission: {mission}\n"
-        "Your job is to turn brief spoken or typed notes (which may be short, casual, or partly in Nigerian Pidgin) "
-        "into a warm, uplifting, well-organized official newsletter ready for supporters, churches, and partners.\n"
+        f"Mission: {mission}\n\n"
+        f"REQUESTED WRITING STYLE ({style_cfg['name']}):\n{style_cfg['instruction']}\n"
+        f"Editorial Structure: {chosen_flow}\n\n"
+        "Turn the brief notes (which may be short, casual, or partly in Nigerian Pidgin) into a vivid, original, "
+        "heartfelt newsletter ready for supporters, churches, and partners.\n"
         "Strict rules:\n"
         "- NEVER invent fake donor names, fake numbers, or fake events that were not mentioned in the notes.\n"
-        "- Create 3 to 4 crisp, readable sections (each 60–110 words) with clear engaging headings "
-        "(e.g. 'A Warm Greeting From Our Home', 'Highlights & Joy Among the Children', 'Heartfelt Gratitude to Our Partners', 'Standing With Us / Upcoming Needs').\n"
-        "- Keep language heartfelt, dignified, and joyful.\n"
+        "- Create 3 to 4 crisp, readable sections (each 60–110 words) with ORIGINAL, engaging section headings (avoid repeating boring stock headings).\n"
         "- Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
-        '  "topic": "Compelling Newsletter Headline / Topic",\n'
+        '  "topic": "Compelling, original Newsletter Headline / Topic",\n'
         '  "subtitle": "Short warm 1-sentence subtitle or edition summary",\n'
         '  "sections": [\n'
-        '    {"heading": "Section Heading", "body": "1-2 clean paragraphs separated by a blank line"}\n'
+        '    {"heading": "Original Section Heading", "body": "1-2 clean paragraphs separated by a blank line"}\n'
         "  ],\n"
         '  "closing_note": "Short heartfelt blessing and invitation to visit or partner with the home"\n'
         "}"
         + style_block
+        + avoid_repeat
     )
 
     user_prompt = (
+        f"STYLE TO USE: {style_cfg['name']}\n"
+        f"OPENING RULE: {style_cfg['first_sentence_rule']}\n"
         f"Edition / Issue: {issue_label or 'Current Edition'}\n"
         + (f"Suggested Topic: {topic_hint}\n" if topic_hint else "")
         + f"Notes / Stories to include:\n\"\"\"\n{prompt_notes}\n\"\"\""
@@ -422,7 +551,10 @@ async def draft_structured_newsletter(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         json_mode=True,
-        temperature=0.55,
+        temperature=style_cfg["temp"],
+        top_p=0.93,
+        repeat_penalty=1.18,
+        seed=random.randint(1, 99999999),
     )
 
     try:
@@ -440,6 +572,7 @@ async def draft_structured_newsletter(
                 "subtitle": str(parsed.get("subtitle") or "").strip(),
                 "sections": sections,
                 "closing_note": str(parsed.get("closing_note") or "").strip(),
+                "style_used": style_cfg["name"],
             }
     except Exception:
         pass
@@ -449,4 +582,5 @@ async def draft_structured_newsletter(
         "subtitle": f"Updates from our {kids_count} children",
         "sections": [{"heading": "Home Update", "body": raw.strip()}],
         "closing_note": f"May God Almighty continue to bless you abundantly for standing with {home_name}.",
+        "style_used": style_cfg["name"],
     }

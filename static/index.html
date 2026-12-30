@@ -303,12 +303,32 @@
           </div>
         </div>
 
+        <div class="grid-2" style="margin-bottom:12px;">
+          <div>
+            <label for="letterWritingStyle">Writing Style &amp; Creativity</label>
+            <select id="letterWritingStyle">
+              <option value="auto" selected>Surprise Me (Auto-Vary Style Every Time)</option>
+              <option value="heartfelt_story">Warm &amp; Story-Driven (Human &amp; Joyful)</option>
+              <option value="formal_vip">Formal &amp; Dignified (VIP / Government / Board)</option>
+              <option value="faith_blessing">Faith-Filled &amp; Prayerful</option>
+              <option value="crisp_modern">Short, Crisp &amp; Modern (Quick WhatsApp)</option>
+              <option value="poetic_moving">Expressive &amp; Deeply Moving</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <span class="hint" id="letterStyleUsedHint" style="margin:0 0 8px;">Changes openings, phrasing, and tone automatically so no two letters feel the same!</span>
+          </div>
+        </div>
+
         <label for="letterPromptNotes">Founder's Brief Words / Key Points</label>
         <textarea id="letterPromptNotes" rows="3" placeholder="Example: Thank them for the rice and clothes, tell them the 230 children are doing well in school, and pray God blesses them."></textarea>
 
         <div class="btn-row">
-          <button type="button" class="btn btn-accent" id="draftLetterBtn" onclick="draftLetter()">
+          <button type="button" class="btn btn-accent" id="draftLetterBtn" onclick="draftLetter(false)">
             Draft Letter with AI
+          </button>
+          <button type="button" class="btn btn-outline" id="freshLetterBtn" onclick="draftLetter(true)">
+            Try Fresh Creative Style
           </button>
         </div>
       </div>
@@ -416,12 +436,32 @@
           </div>
         </div>
 
+        <div class="grid-2" style="margin-bottom:12px;">
+          <div>
+            <label for="nlWritingStyle">Newsletter Writing Style</label>
+            <select id="nlWritingStyle">
+              <option value="auto" selected>Surprise Me (Auto-Vary Style Every Edition)</option>
+              <option value="heartfelt_story">Warm &amp; Story-Driven</option>
+              <option value="formal_vip">Formal &amp; Dignified (Official Report Tone)</option>
+              <option value="faith_blessing">Faith-Filled &amp; Prayerful</option>
+              <option value="crisp_modern">Short, Crisp &amp; Modern</option>
+              <option value="poetic_moving">Expressive &amp; Deeply Moving</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <span class="hint" id="nlStyleUsedHint" style="margin:0 0 8px;">Varies section titles and editorial style every time!</span>
+          </div>
+        </div>
+
         <label for="nlPromptNotes">Founder's Brief Notes / Highlights to Cover</label>
         <textarea id="nlPromptNotes" rows="3" placeholder="Example: Share how our 230+ children finished school exams well, thank recent visitors who brought rice, storybooks, and clothes, and mention our Christmas celebration and school fees needs for January."></textarea>
 
         <div class="btn-row">
-          <button type="button" class="btn btn-accent" id="draftNewsletterBtn" onclick="draftNewsletter()">
+          <button type="button" class="btn btn-accent" id="draftNewsletterBtn" onclick="draftNewsletter(false)">
             Draft Newsletter with AI
+          </button>
+          <button type="button" class="btn btn-outline" id="freshNewsletterBtn" onclick="draftNewsletter(true)">
+            Try Fresh Creative Style
           </button>
           <button type="button" class="btn btn-outline" onclick="resetNewsletterEditor()">
             Start Blank
@@ -772,6 +812,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>
